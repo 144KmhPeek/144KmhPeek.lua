@@ -4,6 +4,8 @@ local UserInputService = game:GetService("UserInputService")
 local Lighting = game:GetService("Lighting")
 local TweenService = game:GetService("TweenService")
 local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
+local VirtualUser = game:GetService("VirtualUser")
 
 local player = Players.LocalPlayer
 local TOGGLE_KEY = Enum.KeyCode.M
@@ -18,6 +20,7 @@ local DEFAULTS = {
 	jump = 50,
 	fly = 60,
 	cframeSpeed = 35,
+	freeCamSpeed = 50,
 	gravity = math.floor(workspace.Gravity + 0.5),
 	fov = math.floor((workspace.CurrentCamera and workspace.CurrentCamera.FieldOfView or 70) + 0.5),
 	size = 100, -- yüzde
@@ -36,6 +39,7 @@ local LIMITS = {
 	jump = { 0, 300 },
 	fly = { 10, 300 },
 	cframeSpeed = { 5, 250 },
+	freeCamSpeed = { 10, 250 },
 	gravity = { 0, 400 },
 	fov = { 30, 120 },
 	size = { 50, 300 },
@@ -55,6 +59,7 @@ local values = {
 	jump = DEFAULTS.jump,
 	fly = DEFAULTS.fly,
 	cframeSpeed = DEFAULTS.cframeSpeed,
+	freeCamSpeed = DEFAULTS.freeCamSpeed,
 	gravity = DEFAULTS.gravity,
 	fov = DEFAULTS.fov,
 	size = DEFAULTS.size,
@@ -69,8 +74,9 @@ local values = {
 	spinSpeed = DEFAULTS.spinSpeed,
 }
 local touched = { speed = false, jump = false, fov = false, size = false, time = false }
-local loopSpeed, loopJump, flying, cframeSpeedEnabled = false, false, false, false
+local loopSpeed, loopJump, flying, cframeSpeedEnabled, walkOnWater = false, false, false, false, false
 local noclip, infJump, clickTP = false, false, false
+local antiAFK, freeCamEnabled = false, false
 local thirdPerson = false
 local camOriginal = nil
 local fullbright, fogOff = false, false
@@ -182,6 +188,28 @@ local function returnToSpawn()
 	teleportRootToCFrame(spawnPoint.CFrame + Vector3.new(0, spawnPoint.Size.Y / 2 + 4, 0))
 end
 
+local function rejoinServer()
+	local placeId = game.PlaceId
+	local jobId = game.JobId
+	if jobId and jobId ~= "" then
+		pcall(function()
+			TeleportService:TeleportToPlaceInstance(placeId, jobId, player)
+		end)
+	else
+		pcall(function()
+			TeleportService:Teleport(placeId, player)
+		end)
+	end
+end
+
+player.Idled:Connect(function()
+	if not antiAFK then return end
+	pcall(function()
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton2(Vector2.zero)
+	end)
+end)
+
 local savedPositions = {}
 local refreshTeleportUI = nil
 
@@ -252,6 +280,153 @@ local function disableThirdPerson()
 		player.CameraMinZoomDistance = camOriginal.min
 		player.CameraMaxZoomDistance = camOriginal.max
 		camOriginal = nil
+	end
+end
+
+local freeCamConn = nil
+local freeCamSavedType = nil
+local freeCamSavedSubject = nil
+local freeCamSavedCFrame = nil
+
+local function stopFreeCam()
+	if freeCamConn then
+		freeCamConn:Disconnect()
+		freeCamConn = nil
+	end
+	local hum = getHumanoid()
+	if hum then
+		hum.WalkSpeed = touched.speed and values.speed or 16
+	end
+	local cam = workspace.CurrentCamera
+	if cam and freeCamSavedType then
+		cam.CameraType = freeCamSavedType
+		if freeCamSavedSubject then
+			cam.CameraSubject = freeCamSavedSubject
+		end
+		if freeCamSavedCFrame then
+			cam.CFrame = freeCamSavedCFrame
+		end
+	end
+	freeCamSavedType = nil
+	freeCamSavedSubject = nil
+	freeCamSavedCFrame = nil
+end
+
+local function startFreeCam()
+	stopFreeCam()
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+
+	freeCamSavedType = cam.CameraType
+	freeCamSavedSubject = cam.CameraSubject
+	freeCamSavedCFrame = cam.CFrame
+
+	local hum = getHumanoid()
+	if hum then
+		hum.WalkSpeed = 0
+	end
+
+	cam.CameraType = Enum.CameraType.Scriptable
+	local camPos = cam.CFrame.Position
+
+	freeCamConn = RunService.RenderStepped:Connect(function(dt)
+		local currentCam = workspace.CurrentCamera
+		if not currentCam or not freeCamEnabled then return end
+		currentCam.CameraType = Enum.CameraType.Scriptable
+
+		local look = currentCam.CFrame.LookVector
+		local right = currentCam.CFrame.RightVector
+		local flatLook = Vector3.new(look.X, 0, look.Z)
+		local flatRight = Vector3.new(right.X, 0, right.Z)
+
+		local moveVec = Vector3.zero
+		if hum and hum.MoveDirection.Magnitude > 0.01 then
+			local m = hum.MoveDirection
+			local f = flatLook.Magnitude > 0.01 and m:Dot(flatLook.Unit) or 0
+			local r = flatRight.Magnitude > 0.01 and m:Dot(flatRight.Unit) or 0
+			moveVec += look * f + right * r
+		end
+
+		if not UserInputService:GetFocusedTextBox() then
+			if UserInputService:IsKeyDown(Enum.KeyCode.W) or UserInputService:IsKeyDown(Enum.KeyCode.Up) then
+				moveVec += look
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.S) or UserInputService:IsKeyDown(Enum.KeyCode.Down) then
+				moveVec -= look
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.D) or UserInputService:IsKeyDown(Enum.KeyCode.Right) then
+				moveVec += right
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.A) or UserInputService:IsKeyDown(Enum.KeyCode.Left) then
+				moveVec -= right
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+				moveVec += Vector3.yAxis
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
+				moveVec -= Vector3.yAxis
+			end
+		end
+
+		if moveVec.Magnitude > 1 then
+			moveVec = moveVec.Unit
+		end
+
+		camPos += moveVec * values.freeCamSpeed * dt
+		currentCam.CFrame = CFrame.lookAt(camPos, camPos + look)
+	end)
+end
+
+local waterPart = nil
+
+local function destroyWaterPart()
+	if waterPart then
+		waterPart:Destroy()
+		waterPart = nil
+	end
+end
+
+local function ensureWaterPart()
+	if waterPart and waterPart.Parent then
+		return waterPart
+	end
+	local p = Instance.new("Part")
+	p.Name = "WalkOnWaterPlatform"
+	p.Size = Vector3.new(12, 1, 12)
+	p.Anchored = true
+	p.CanCollide = true
+	p.Transparency = 1
+	p.Material = Enum.Material.SmoothPlastic
+	p.Parent = workspace
+	waterPart = p
+	return p
+end
+
+local function updateWalkOnWater(char, hum, root)
+	if not (walkOnWater and not flying and not noclip and char and hum and root and hum.Health > 0) then
+		if waterPart then
+			waterPart.Position = Vector3.new(0, -5000, 0)
+		end
+		return
+	end
+
+	local rayOrigin = root.Position + Vector3.new(0, 1, 0)
+	local rayDir = Vector3.new(0, -14, 0)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { char, waterPart }
+	params.IgnoreWater = false
+
+	local result = workspace:Raycast(rayOrigin, rayDir, params)
+	if result and result.Material == Enum.Material.Water then
+		local part = ensureWaterPart()
+		local targetY = result.Position.Y - 0.5
+		if root.Position.Y < result.Position.Y + 2.5 then
+			targetY = math.min(targetY, root.Position.Y - 3.0)
+		end
+		part.CFrame = CFrame.new(root.Position.X, targetY, root.Position.Z)
+	elseif waterPart then
+		waterPart.Position = Vector3.new(0, -5000, 0)
 	end
 end
 
@@ -704,7 +879,7 @@ local function updateHitboxes()
 end
 
 ---------------------------------------------------------------------
--- HAREKET, UÇMA, CFRAME SPEED, NOCLIP VE IŞINLANMA
+-- HAREKET, UÇMA, CFRAME SPEED, WALK ON WATER, NOCLIP VE IŞINLANMA
 ---------------------------------------------------------------------
 local flyBV, flyBG, flyConn
 
@@ -795,7 +970,6 @@ local function applyCFrameSpeed(dt, char, hum, root)
 		return
 	end
 	local dir = flatMove.Unit
-	-- WalkSpeed'in zaten verdigi temel hizin ustune ek adım uygular
 	local extraSpeed = math.max(0, values.cframeSpeed - hum.WalkSpeed)
 	if extraSpeed <= 0 then
 		return
@@ -803,7 +977,7 @@ local function applyCFrameSpeed(dt, char, hum, root)
 	local stepVec = dir * extraSpeed * dt
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { char }
+	params.FilterDescendantsInstances = { char, waterPart }
 	local hit = workspace:Raycast(root.Position, dir * (stepVec.Magnitude + 1.5), params)
 	if hit then
 		local allowedDist = math.max(0, hit.Distance - 1.5)
@@ -826,6 +1000,9 @@ player.CharacterAdded:Connect(function(char)
 	end
 	if flying then
 		startFly()
+	end
+	if freeCamEnabled then
+		startFreeCam()
 	end
 end)
 
@@ -874,7 +1051,7 @@ UserInputService.InputEnded:Connect(function(input)
 	local ray = cam:ScreenPointToRay(input.Position.X, input.Position.Y)
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { char }
+	params.FilterDescendantsInstances = { char, waterPart }
 
 	local result = workspace:Raycast(ray.Origin, ray.Direction * 2000, params)
 	if result then
@@ -959,8 +1136,12 @@ RunService.Heartbeat:Connect(function(dt)
 	end
 
 	if hum then
-		if loopSpeed and hum.WalkSpeed ~= values.speed then
-			hum.WalkSpeed = values.speed
+		if freeCamEnabled then
+			hum.WalkSpeed = 0
+		else
+			if loopSpeed and hum.WalkSpeed ~= values.speed then
+				hum.WalkSpeed = values.speed
+			end
 		end
 		if loopJump then
 			if not hum.UseJumpPower then
@@ -972,7 +1153,10 @@ RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
-	applyCFrameSpeed(dt, char, hum, root)
+	if not freeCamEnabled then
+		applyCFrameSpeed(dt, char, hum, root)
+	end
+	updateWalkOnWater(char, hum, root)
 
 	if antiKnock and not flying and hum and root and hum.Health > 0 then
 		if hum.PlatformStand then
@@ -1671,6 +1855,13 @@ createToggle(movement, "CFrame Speed", function(on)
 	cframeSpeedEnabled = on
 end, false, "cframeSpeedEnabled")
 
+createToggle(movement, "Walk on Water", function(on)
+	walkOnWater = on
+	if not on and waterPart then
+		waterPart.Position = Vector3.new(0, -5000, 0)
+	end
+end, false, "walkOnWater")
+
 createToggle(movement, "Noclip", function(on)
 	noclip = on
 	if not on then
@@ -1723,6 +1914,10 @@ createToggle(playerPage, "Anti Knockdown", function(on)
 	setKnockStates(not on)
 end, false, "antiKnock")
 
+createToggle(playerPage, "Anti-AFK", function(on)
+	antiAFK = on
+end, false, "antiAFK")
+
 createToggle(playerPage, "Third Person", function(on)
 	thirdPerson = on
 	if on then
@@ -1738,6 +1933,7 @@ local teleportPage = createTab("Teleport")
 createHeader(teleportPage, "Teleport")
 
 createButton(teleportPage, "RETURN TO SPAWN", returnToSpawn)
+createButton(teleportPage, "REJOIN SERVER", rejoinServer)
 
 local saveRow = new("Frame", {
 	Size = UDim2.new(1, 0, 0, 30),
@@ -1990,6 +2186,17 @@ createToggle(worldPage, "Fog Off", function(on)
 	end
 end, false, "fogOff")
 
+createSlider(worldPage, "freeCamSpeed", "Free Cam Speed")
+
+createToggle(worldPage, "Free Cam", function(on)
+	freeCamEnabled = on
+	if on then
+		startFreeCam()
+	else
+		stopFreeCam()
+	end
+end, false, "freeCamEnabled")
+
 local combatPage = createTab("Combat")
 createHeader(combatPage, "Combat")
 
@@ -2075,536 +2282,3 @@ createToggle(espPage, "Tracers", function(on)
 end, false, "esp.tracers")
 
 createToggle(espPage, "Skeleton", function(on)
-	esp.skeleton = on
-end, false, "esp.skeleton")
-
-createToggle(espPage, "Team Check (hide teammates)", function(on)
-	esp.team = on
-end, false, "esp.team")
-
-createSlider(espPage, "espRange", "Max Distance")
-createSlider(espPage, "espName", "Name Size")
-createSlider(espPage, "espLine", "Tracer Thickness")
-createSlider(espPage, "espBone", "Skeleton Thickness")
-
-local colorBtn
-local function syncColorBtnText()
-	if colorBtn then
-		colorBtn.Text = "COLOR: " .. string.upper(ESP_COLORS[espColorIndex][1])
-	end
-end
-
-colorBtn = createButton(espPage, "COLOR: " .. string.upper(ESP_COLORS[1][1]), function()
-	espColorIndex = espColorIndex % #ESP_COLORS + 1
-	espColor = ESP_COLORS[espColorIndex][2]
-	syncColorBtnText()
-	applyESPColor()
-end)
-
----------------------------------------------------------------------
--- CONFIG / SETTINGS SEKMESİ
----------------------------------------------------------------------
-local CONFIG_FOLDER = "144KmhPeekConfigs"
-local memoryConfigs = {}
-local rebuildConfigList = nil
-
-local function hasFileIO()
-	return typeof(writefile) == "function"
-		and typeof(readfile) == "function"
-		and typeof(isfile) == "function"
-		and typeof(makefolder) == "function"
-		and typeof(isfolder) == "function"
-end
-
-if hasFileIO() and not isfolder(CONFIG_FOLDER) then
-	pcall(makefolder, CONFIG_FOLDER)
-end
-
-local function normalizeConfigName(raw)
-	local s = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
-	s = s:gsub("[^%w_%-]", "_")
-	if s == "" then
-		s = "default"
-	end
-	return s
-end
-
-local function serializeConfig()
-	return {
-		values = {
-			speed = values.speed,
-			jump = values.jump,
-			fly = values.fly,
-			cframeSpeed = values.cframeSpeed,
-			gravity = values.gravity,
-			fov = values.fov,
-			size = values.size,
-			time = values.time,
-			espRange = values.espRange,
-			espLine = values.espLine,
-			espName = values.espName,
-			espBone = values.espBone,
-			aimFov = values.aimFov,
-			aimSmooth = values.aimSmooth,
-			hitboxSize = values.hitboxSize,
-			spinSpeed = values.spinSpeed,
-		},
-		touched = {
-			speed = touched.speed,
-			jump = touched.jump,
-			fov = touched.fov,
-			size = touched.size,
-			time = touched.time,
-		},
-		toggles = {
-			flying = flying,
-			cframeSpeedEnabled = cframeSpeedEnabled,
-			noclip = noclip,
-			infJump = infJump,
-			clickTP = clickTP,
-			loopSpeed = loopSpeed,
-			loopJump = loopJump,
-			antiKnock = antiKnock,
-			thirdPerson = thirdPerson,
-			fullbright = fullbright,
-			fogOff = fogOff,
-		},
-		combat = {
-			aimbot = combat.aimbot,
-			showFov = combat.showFov,
-			wallCheck = combat.wallCheck,
-			teamCheck = combat.teamCheck,
-			headTarget = combat.headTarget,
-			hitbox = combat.hitbox,
-			spinbot = combat.spinbot,
-			antiAim = combat.antiAim,
-		},
-		esp = {
-			highlight = esp.highlight,
-			names = esp.names,
-			dist = esp.dist,
-			health = esp.health,
-			tracers = esp.tracers,
-			skeleton = esp.skeleton,
-			team = esp.team,
-		},
-		espColorIndex = espColorIndex,
-	}
-end
-
-local function applyLoadedConfig(cfg)
-	if type(cfg) ~= "table" then return end
-
-	if type(cfg.touched) == "table" then
-		for k, v in pairs(cfg.touched) do
-			if touched[k] ~= nil then
-				touched[k] = not not v
-			end
-		end
-	end
-
-	if type(cfg.values) == "table" then
-		for k, v in pairs(cfg.values) do
-			if values[k] ~= nil and tonumber(v) then
-				local min = LIMITS[k] and LIMITS[k][1] or -math.huge
-				local max = LIMITS[k] and LIMITS[k][2] or math.huge
-				values[k] = math.clamp(math.floor(tonumber(v) + 0.5), min, max)
-				if sliderSetters[k] then
-					sliderSetters[k](values[k], true)
-				end
-			end
-		end
-	end
-
-	if type(cfg.espColorIndex) == "number" then
-		espColorIndex = math.clamp(math.floor(cfg.espColorIndex), 1, #ESP_COLORS)
-		espColor = ESP_COLORS[espColorIndex][2]
-		syncColorBtnText()
-		applyESPColor()
-	end
-
-	if type(cfg.combat) == "table" then
-		for k, v in pairs(cfg.combat) do
-			if combat[k] ~= nil then
-				combat[k] = not not v
-				if toggleSetters["combat." .. k] then
-					toggleSetters["combat." .. k](combat[k], true)
-				end
-			end
-		end
-		syncTargetPartText()
-		if not combat.hitbox then
-			restoreHitboxes()
-		end
-	end
-
-	if type(cfg.esp) == "table" then
-		for k, v in pairs(cfg.esp) do
-			if esp[k] ~= nil then
-				esp[k] = not not v
-				if toggleSetters["esp." .. k] then
-					toggleSetters["esp." .. k](esp[k], true)
-				end
-			end
-		end
-	end
-
-	if type(cfg.toggles) == "table" then
-		local t = cfg.toggles
-		if t.loopSpeed ~= nil then
-			loopSpeed = not not t.loopSpeed
-			if toggleSetters.loopSpeed then toggleSetters.loopSpeed(loopSpeed, true) end
-		end
-		if t.loopJump ~= nil then
-			loopJump = not not t.loopJump
-			if toggleSetters.loopJump then toggleSetters.loopJump(loopJump, true) end
-		end
-		if t.cframeSpeedEnabled ~= nil then
-			cframeSpeedEnabled = not not t.cframeSpeedEnabled
-			if toggleSetters.cframeSpeedEnabled then toggleSetters.cframeSpeedEnabled(cframeSpeedEnabled, true) end
-		end
-		if t.infJump ~= nil then
-			infJump = not not t.infJump
-			if toggleSetters.infJump then toggleSetters.infJump(infJump, true) end
-		end
-		if t.clickTP ~= nil then
-			clickTP = not not t.clickTP
-			if toggleSetters.clickTP then toggleSetters.clickTP(clickTP, true) end
-		end
-		if t.noclip ~= nil then
-			noclip = not not t.noclip
-			if toggleSetters.noclip then toggleSetters.noclip(noclip, true) end
-			if not noclip then restoreCollision() end
-		end
-		if t.flying ~= nil then
-			flying = not not t.flying
-			if toggleSetters.flying then toggleSetters.flying(flying, true) end
-			if flying then startFly() else stopFly() end
-		end
-		if t.antiKnock ~= nil then
-			antiKnock = not not t.antiKnock
-			if toggleSetters.antiKnock then toggleSetters.antiKnock(antiKnock, true) end
-			setKnockStates(not antiKnock)
-		end
-		if t.thirdPerson ~= nil then
-			thirdPerson = not not t.thirdPerson
-			if toggleSetters.thirdPerson then toggleSetters.thirdPerson(thirdPerson, true) end
-			if thirdPerson then enableThirdPerson() else disableThirdPerson() end
-		end
-		if t.fullbright ~= nil then
-			fullbright = not not t.fullbright
-			if toggleSetters.fullbright then toggleSetters.fullbright(fullbright, true) end
-			if fullbright then enableFullbright() else disableFullbright() end
-		end
-		if t.fogOff ~= nil then
-			fogOff = not not t.fogOff
-			if toggleSetters.fogOff then toggleSetters.fogOff(fogOff, true) end
-			if fogOff then enableFogOff() else disableFogOff() end
-		end
-	end
-
-	touched.speed = true
-	touched.jump = true
-	applyStats()
-
-	if touched.size then
-		task.spawn(applySize)
-	end
-
-	workspace.Gravity = values.gravity
-
-	local cam = workspace.CurrentCamera
-	if cam then
-		touched.fov = true
-		cam.FieldOfView = values.fov
-	end
-
-	touched.time = true
-	Lighting.ClockTime = values.time
-
-	if not (combat.spinbot or combat.antiAim) then
-		local hum = getHumanoid()
-		if hum then hum.AutoRotate = true end
-	end
-end
-
-local function saveConfigProfile(rawName)
-	local key = normalizeConfigName(rawName)
-	local payload = serializeConfig()
-	memoryConfigs[key] = payload
-	if hasFileIO() then
-		pcall(writefile, CONFIG_FOLDER .. "/" .. key .. ".json", HttpService:JSONEncode(payload))
-	end
-	return key
-end
-
-local function loadConfigProfile(rawName)
-	local key = normalizeConfigName(rawName)
-	local data = memoryConfigs[key]
-
-	if not data and hasFileIO() then
-		local path = CONFIG_FOLDER .. "/" .. key .. ".json"
-		if isfile(path) then
-			local ok, decoded = pcall(function()
-				return HttpService:JSONDecode(readfile(path))
-			end)
-			if ok and type(decoded) == "table" then
-				data = decoded
-				memoryConfigs[key] = decoded
-			end
-		end
-	end
-
-	if type(data) == "table" then
-		applyLoadedConfig(data)
-		return true, key
-	end
-	return false, key
-end
-
-local function deleteConfigProfile(rawName)
-	local key = normalizeConfigName(rawName)
-	memoryConfigs[key] = nil
-	if hasFileIO() then
-		local path = CONFIG_FOLDER .. "/" .. key .. ".json"
-		if isfile(path) and typeof(delfile) == "function" then
-			pcall(delfile, path)
-		end
-	end
-	return key
-end
-
-local function listConfigProfiles()
-	local names, seen = {}, {}
-	for k in pairs(memoryConfigs) do
-		seen[k] = true
-		table.insert(names, k)
-	end
-	if hasFileIO() and typeof(listfiles) == "function" then
-		local ok, files = pcall(listfiles, CONFIG_FOLDER)
-		if ok and type(files) == "table" then
-			for _, f in ipairs(files) do
-				local n = tostring(f):match("([^/\\]+)%.json$")
-				if n and not seen[n] then
-					seen[n] = true
-					table.insert(names, n)
-				end
-			end
-		end
-	end
-	table.sort(names)
-	return names
-end
-
-local settingsPage = createTab("Settings")
-createHeader(settingsPage, "Config Manager")
-
-local cfgNameRow = new("Frame", {
-	Size = UDim2.new(1, 0, 0, 30),
-	BackgroundTransparency = 1,
-	LayoutOrder = nextOrder(settingsPage),
-}, settingsPage)
-
-local cfgNameBox = new("TextBox", {
-	Size = UDim2.fromScale(1, 1),
-	BackgroundColor3 = PANEL,
-	TextColor3 = TEXT,
-	PlaceholderText = "Config name (e.g. ranked)...",
-	PlaceholderColor3 = Color3.fromRGB(110, 165, 190),
-	Font = FONT,
-	TextSize = 14,
-	Text = "",
-	ClearTextOnFocus = false,
-}, cfgNameRow)
-corner(cfgNameBox, 4)
-stroke(cfgNameBox, CYAN, 1)
-
-local cfgStatusLbl = new("TextLabel", {
-	Size = UDim2.new(1, 0, 0, 20),
-	BackgroundTransparency = 1,
-	TextColor3 = CYAN,
-	Font = FONT,
-	TextSize = 13,
-	TextXAlignment = Enum.TextXAlignment.Left,
-	Text = hasFileIO() and "Storage: File + Memory" or "Storage: Memory",
-	LayoutOrder = nextOrder(settingsPage),
-}, settingsPage)
-
-local cfgBtnRow = new("Frame", {
-	Size = UDim2.new(1, 0, 0, 30),
-	BackgroundTransparency = 1,
-	LayoutOrder = nextOrder(settingsPage),
-}, settingsPage)
-
-local saveConfBtn = new("TextButton", {
-	Size = UDim2.new(0.49, 0, 1, 0),
-	Position = UDim2.fromScale(0, 0),
-	BackgroundColor3 = PANEL,
-	TextColor3 = CYAN,
-	Font = FONT,
-	TextSize = 13,
-	Text = "SAVE CONF",
-}, cfgBtnRow)
-corner(saveConfBtn, 4)
-stroke(saveConfBtn, CYAN, 1)
-
-local loadConfBtn = new("TextButton", {
-	Size = UDim2.new(0.49, 0, 1, 0),
-	Position = UDim2.fromScale(0.51, 0),
-	BackgroundColor3 = PANEL,
-	TextColor3 = CYAN,
-	Font = FONT,
-	TextSize = 13,
-	Text = "LOAD CONF",
-}, cfgBtnRow)
-corner(loadConfBtn, 4)
-stroke(loadConfBtn, CYAN, 1)
-
-local delConfBtn = createButton(settingsPage, "DELETE CONF", function()
-	local deleted = deleteConfigProfile(cfgNameBox.Text)
-	if rebuildConfigList then
-		rebuildConfigList()
-	end
-	cfgStatusLbl.Text = "Deleted: " .. deleted
-end)
-
-new("TextLabel", {
-	Size = UDim2.new(1, 0, 0, 20),
-	BackgroundTransparency = 1,
-	TextColor3 = CYAN,
-	Font = FONT,
-	TextSize = 15,
-	TextXAlignment = Enum.TextXAlignment.Left,
-	Text = "Saved Configs",
-	LayoutOrder = nextOrder(settingsPage),
-}, settingsPage)
-
-local cfgListHolder = new("Frame", {
-	Size = UDim2.new(1, 0, 0, 0),
-	AutomaticSize = Enum.AutomaticSize.Y,
-	BackgroundTransparency = 1,
-	LayoutOrder = nextOrder(settingsPage),
-}, settingsPage)
-new("UIListLayout", {
-	Padding = UDim.new(0, 6),
-	SortOrder = Enum.SortOrder.LayoutOrder,
-}, cfgListHolder)
-
-rebuildConfigList = function()
-	clearHolder(cfgListHolder)
-	local names = listConfigProfiles()
-	if #names == 0 then
-		new("TextLabel", {
-			Size = UDim2.new(1, 0, 0, 24),
-			BackgroundTransparency = 1,
-			TextColor3 = TEXT,
-			Font = FONT,
-			TextSize = 13,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			Text = "No saved configs yet.",
-			LayoutOrder = 1,
-		}, cfgListHolder)
-		return
-	end
-
-	for i, cfgName in ipairs(names) do
-		local b = new("TextButton", {
-			Size = UDim2.new(1, 0, 0, 28),
-			BackgroundColor3 = PANEL,
-			TextColor3 = CYAN,
-			Font = FONT,
-			TextSize = 13,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			Text = "  Load -> " .. cfgName,
-			ClipsDescendants = true,
-			LayoutOrder = i,
-		}, cfgListHolder)
-		corner(b, 4)
-		stroke(b, CYAN, 1)
-		b.MouseButton1Click:Connect(function()
-			cfgNameBox.Text = cfgName
-			local ok, used = loadConfigProfile(cfgName)
-			cfgStatusLbl.Text = ok and ("Loaded: " .. used) or ("Not found: " .. used)
-		end)
-	end
-end
-
-saveConfBtn.MouseButton1Click:Connect(function()
-	local savedKey = saveConfigProfile(cfgNameBox.Text)
-	rebuildConfigList()
-	cfgStatusLbl.Text = "Saved: " .. savedKey
-end)
-
-loadConfBtn.MouseButton1Click:Connect(function()
-	local ok, usedKey = loadConfigProfile(cfgNameBox.Text)
-	cfgStatusLbl.Text = ok and ("Loaded: " .. usedKey) or ("Not found: " .. usedKey)
-end)
-
-rebuildConfigList()
-
----------------------------------------------------------------------
--- ALT BUTONLAR VE MENÜ AÇ/KAPA
----------------------------------------------------------------------
-createFooterButton("RESET DEFAULTS", 120, 1, function()
-	for _, fn in ipairs(resetFns) do
-		fn()
-	end
-end)
-
-createFooterButton("BACK", 60, 2, function()
-	setMenuVisible(false)
-end)
-
-local function toggleMenu()
-	setMenuVisible(not main.Visible)
-end
-
-local btnDragging, btnMoved = false, false
-local btnDragStart, btnStartPos
-
-toggleBtn.InputBegan:Connect(function(input)
-	if isPress(input) then
-		btnDragging = true
-		btnMoved = false
-		btnDragStart = input.Position
-		btnStartPos = toggleBtn.Position
-	end
-end)
-
-UserInputService.InputChanged:Connect(function(input)
-	if btnDragging and isMove(input) then
-		local delta = input.Position - btnDragStart
-		if delta.Magnitude > 6 then
-			btnMoved = true
-		end
-		if btnMoved then
-			toggleBtn.Position = UDim2.new(
-				btnStartPos.X.Scale, btnStartPos.X.Offset + delta.X,
-				btnStartPos.Y.Scale, btnStartPos.Y.Offset + delta.Y
-			)
-		end
-	end
-end)
-
-UserInputService.InputEnded:Connect(function(input)
-	if isPress(input) then
-		btnDragging = false
-	end
-end)
-
-toggleBtn.MouseButton1Click:Connect(function()
-	if btnMoved then
-		btnMoved = false
-		return
-	end
-	toggleMenu()
-end)
-
-UserInputService.InputBegan:Connect(function(input, processed)
-	if processed then return end
-	if input.KeyCode == TOGGLE_KEY then
-		toggleMenu()
-	end
-end)
-
-updateSize(true)

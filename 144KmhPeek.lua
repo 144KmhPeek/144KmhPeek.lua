@@ -17,6 +17,7 @@ local DEFAULTS = {
 	speed = 16,
 	jump = 50,
 	fly = 60,
+	cframeSpeed = 35,
 	gravity = math.floor(workspace.Gravity + 0.5),
 	fov = math.floor((workspace.CurrentCamera and workspace.CurrentCamera.FieldOfView or 70) + 0.5),
 	size = 100, -- yüzde
@@ -34,6 +35,7 @@ local LIMITS = {
 	speed = { 0, 200 },
 	jump = { 0, 300 },
 	fly = { 10, 300 },
+	cframeSpeed = { 5, 250 },
 	gravity = { 0, 400 },
 	fov = { 30, 120 },
 	size = { 50, 300 },
@@ -52,6 +54,7 @@ local values = {
 	speed = DEFAULTS.speed,
 	jump = DEFAULTS.jump,
 	fly = DEFAULTS.fly,
+	cframeSpeed = DEFAULTS.cframeSpeed,
 	gravity = DEFAULTS.gravity,
 	fov = DEFAULTS.fov,
 	size = DEFAULTS.size,
@@ -66,7 +69,7 @@ local values = {
 	spinSpeed = DEFAULTS.spinSpeed,
 }
 local touched = { speed = false, jump = false, fov = false, size = false, time = false }
-local loopSpeed, loopJump, flying = false, false, false
+local loopSpeed, loopJump, flying, cframeSpeedEnabled = false, false, false, false
 local noclip, infJump, clickTP = false, false, false
 local thirdPerson = false
 local camOriginal = nil
@@ -701,7 +704,7 @@ local function updateHitboxes()
 end
 
 ---------------------------------------------------------------------
--- HAREKET, UÇMA, NOCLIP VE IŞINLANMA
+-- HAREKET, UÇMA, CFRAME SPEED, NOCLIP VE IŞINLANMA
 ---------------------------------------------------------------------
 local flyBV, flyBG, flyConn
 
@@ -780,6 +783,35 @@ local function startFly()
 		flyBV.Velocity = dir * values.fly
 		flyBG.CFrame = CFrame.new(root.Position, root.Position + look)
 	end)
+end
+
+local function applyCFrameSpeed(dt, char, hum, root)
+	if not (cframeSpeedEnabled and not flying and char and hum and root and hum.Health > 0) then
+		return
+	end
+	local moveDir = hum.MoveDirection
+	local flatMove = Vector3.new(moveDir.X, 0, moveDir.Z)
+	if flatMove.Magnitude < 0.05 then
+		return
+	end
+	local dir = flatMove.Unit
+	-- WalkSpeed'in zaten verdigi temel hizin ustune ek adım uygular
+	local extraSpeed = math.max(0, values.cframeSpeed - hum.WalkSpeed)
+	if extraSpeed <= 0 then
+		return
+	end
+	local stepVec = dir * extraSpeed * dt
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { char }
+	local hit = workspace:Raycast(root.Position, dir * (stepVec.Magnitude + 1.5), params)
+	if hit then
+		local allowedDist = math.max(0, hit.Distance - 1.5)
+		stepVec = dir * math.min(stepVec.Magnitude, allowedDist)
+	end
+	if stepVec.Magnitude > 0.0001 then
+		root.CFrame = root.CFrame + stepVec
+	end
 end
 
 player.CharacterAdded:Connect(function(char)
@@ -939,6 +971,8 @@ RunService.Heartbeat:Connect(function(dt)
 			end
 		end
 	end
+
+	applyCFrameSpeed(dt, char, hum, root)
 
 	if antiKnock and not flying and hum and root and hum.Health > 0 then
 		if hum.PlatformStand then
@@ -1317,7 +1351,6 @@ end)
 ---------------------------------------------------------------------
 local tabs = {}
 local firstTab = nil
-local syncAllUI = nil
 
 local function selectTab(name)
 	local tabInfo = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
@@ -1631,6 +1664,12 @@ createToggle(movement, "Fly", function(on)
 		stopFly()
 	end
 end, false, "flying")
+
+createSlider(movement, "cframeSpeed", "CFrame Speed")
+
+createToggle(movement, "CFrame Speed", function(on)
+	cframeSpeedEnabled = on
+end, false, "cframeSpeedEnabled")
 
 createToggle(movement, "Noclip", function(on)
 	noclip = on
@@ -2096,6 +2135,7 @@ local function serializeConfig()
 			speed = values.speed,
 			jump = values.jump,
 			fly = values.fly,
+			cframeSpeed = values.cframeSpeed,
 			gravity = values.gravity,
 			fov = values.fov,
 			size = values.size,
@@ -2118,6 +2158,7 @@ local function serializeConfig()
 		},
 		toggles = {
 			flying = flying,
+			cframeSpeedEnabled = cframeSpeedEnabled,
 			noclip = noclip,
 			infJump = infJump,
 			clickTP = clickTP,
@@ -2217,6 +2258,10 @@ local function applyLoadedConfig(cfg)
 		if t.loopJump ~= nil then
 			loopJump = not not t.loopJump
 			if toggleSetters.loopJump then toggleSetters.loopJump(loopJump, true) end
+		end
+		if t.cframeSpeedEnabled ~= nil then
+			cframeSpeedEnabled = not not t.cframeSpeedEnabled
+			if toggleSetters.cframeSpeedEnabled then toggleSetters.cframeSpeedEnabled(cframeSpeedEnabled, true) end
 		end
 		if t.infJump ~= nil then
 			infJump = not not t.infJump

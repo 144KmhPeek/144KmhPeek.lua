@@ -9,7 +9,8 @@ local TOGGLE_KEY = Enum.KeyCode.M
 
 -- Menü butonunun resmi: Roblox'a yüklediğin resmin ID'sini yaz
 -- Örnek: "rbxassetid://1234567890"  (boş bırakırsan yazı gösterir)
-local MENU_IMAGE = ""
+local MENU_IMAGE = "rbxassetid://103135490977781"
+
 
 -- Ayarlar
 local DEFAULTS = {

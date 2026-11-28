@@ -3,6 +3,7 @@ local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local Lighting = game:GetService("Lighting")
 local TweenService = game:GetService("TweenService")
+local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
 local TOGGLE_KEY = Enum.KeyCode.M
@@ -10,7 +11,6 @@ local TOGGLE_KEY = Enum.KeyCode.M
 -- Menü butonunun resmi: Roblox'a yüklediğin resmin ID'sini yaz
 -- Örnek: "rbxassetid://1234567890"  (boş bırakırsan yazı gösterir)
 local MENU_IMAGE = "rbxassetid://88009437924535"
-
 
 -- Ayarlar
 local DEFAULTS = {
@@ -1317,6 +1317,7 @@ end)
 ---------------------------------------------------------------------
 local tabs = {}
 local firstTab = nil
+local syncAllUI = nil
 
 local function selectTab(name)
 	local tabInfo = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
@@ -1393,6 +1394,8 @@ local function createHeader(page, text)
 	}, page)
 end
 
+local sliderSetters = {}
+local toggleSetters = {}
 local resetFns = {}
 
 local function createSlider(page, key, labelText, onChange, onReset)
@@ -1472,6 +1475,8 @@ local function createSlider(page, key, labelText, onChange, onReset)
 		end
 	end
 
+	sliderSetters[key] = set
+
 	local sliding = false
 
 	local function updateFromX(x)
@@ -1519,7 +1524,7 @@ local function createSlider(page, key, labelText, onChange, onReset)
 	return set
 end
 
-local function createToggle(page, labelText, onChange, defaultOn)
+local function createToggle(page, labelText, onChange, defaultOn, syncId)
 	local row = new("Frame", {
 		Size = UDim2.new(1, 0, 0, 28),
 		BackgroundTransparency = 1,
@@ -1556,11 +1561,17 @@ local function createToggle(page, labelText, onChange, defaultOn)
 	corner(knob, 7)
 
 	local state = defaultOn or false
-	local function set(on)
-		state = on
-		track.BackgroundColor3 = on and ON or OFF
-		knob.Position = on and UDim2.new(0, 27, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
-		onChange(on)
+	local function set(on, silent)
+		state = not not on
+		track.BackgroundColor3 = state and ON or OFF
+		knob.Position = state and UDim2.new(0, 27, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+		if not silent and onChange then
+			onChange(state)
+		end
+	end
+
+	if syncId then
+		toggleSetters[syncId] = set
 	end
 
 	track.MouseButton1Click:Connect(function()
@@ -1619,22 +1630,22 @@ createToggle(movement, "Fly", function(on)
 	else
 		stopFly()
 	end
-end)
+end, false, "flying")
 
 createToggle(movement, "Noclip", function(on)
 	noclip = on
 	if not on then
 		restoreCollision()
 	end
-end)
+end, false, "noclip")
 
 createToggle(movement, "Infinite Jump", function(on)
 	infJump = on
-end)
+end, false, "infJump")
 
 createToggle(movement, "Click Teleport", function(on)
 	clickTP = on
-end)
+end, false, "clickTP")
 
 createToggle(movement, "LoopSpeed", function(on)
 	loopSpeed = on
@@ -1642,7 +1653,7 @@ createToggle(movement, "LoopSpeed", function(on)
 		touched.speed = true
 		applyStats()
 	end
-end)
+end, false, "loopSpeed")
 
 createToggle(movement, "LoopJump", function(on)
 	loopJump = on
@@ -1650,7 +1661,7 @@ createToggle(movement, "LoopJump", function(on)
 		touched.jump = true
 		applyStats()
 	end
-end)
+end, false, "loopJump")
 
 local playerPage = createTab("Player")
 createHeader(playerPage, "Player")
@@ -1671,7 +1682,7 @@ end)
 createToggle(playerPage, "Anti Knockdown", function(on)
 	antiKnock = on
 	setKnockStates(not on)
-end)
+end, false, "antiKnock")
 
 createToggle(playerPage, "Third Person", function(on)
 	thirdPerson = on
@@ -1680,7 +1691,7 @@ createToggle(playerPage, "Third Person", function(on)
 	else
 		disableThirdPerson()
 	end
-end)
+end, false, "thirdPerson")
 
 createButton(playerPage, "RETURN TO SPAWN", returnToSpawn)
 
@@ -1929,7 +1940,7 @@ createToggle(worldPage, "Fullbright", function(on)
 	else
 		disableFullbright()
 	end
-end)
+end, false, "fullbright")
 
 createToggle(worldPage, "Fog Off", function(on)
 	fogOff = on
@@ -1938,32 +1949,38 @@ createToggle(worldPage, "Fog Off", function(on)
 	else
 		disableFogOff()
 	end
-end)
+end, false, "fogOff")
 
 local combatPage = createTab("Combat")
 createHeader(combatPage, "Combat")
 
 createToggle(combatPage, "Aimbot (Camera Lock)", function(on)
 	combat.aimbot = on
-end)
+end, false, "combat.aimbot")
 
 createToggle(combatPage, "Show FOV Circle", function(on)
 	combat.showFov = on
-end, true)
+end, true, "combat.showFov")
 
 local targetPartBtn
+local function syncTargetPartText()
+	if targetPartBtn then
+		targetPartBtn.Text = combat.headTarget and "AIM TARGET: HEAD" or "AIM TARGET: BODY"
+	end
+end
+
 targetPartBtn = createButton(combatPage, "AIM TARGET: HEAD", function()
 	combat.headTarget = not combat.headTarget
-	targetPartBtn.Text = combat.headTarget and "AIM TARGET: HEAD" or "AIM TARGET: BODY"
+	syncTargetPartText()
 end)
 
 createToggle(combatPage, "Aim Wall Check", function(on)
 	combat.wallCheck = on
-end)
+end, false, "combat.wallCheck")
 
 createToggle(combatPage, "Team Check", function(on)
 	combat.teamCheck = on
-end)
+end, false, "combat.teamCheck")
 
 createSlider(combatPage, "aimFov", "Aim FOV")
 createSlider(combatPage, "aimSmooth", "Aim Smoothness")
@@ -1973,7 +1990,7 @@ createToggle(combatPage, "Hitbox Expander", function(on)
 	if not on then
 		restoreHitboxes()
 	end
-end)
+end, false, "combat.hitbox")
 
 createSlider(combatPage, "hitboxSize", "Hitbox Size")
 
@@ -1983,7 +2000,7 @@ createToggle(combatPage, "Spinbot", function(on)
 		local hum = getHumanoid()
 		if hum then hum.AutoRotate = true end
 	end
-end)
+end, false, "combat.spinbot")
 
 createToggle(combatPage, "Anti-Aim (Jitter)", function(on)
 	combat.antiAim = on
@@ -1991,7 +2008,7 @@ createToggle(combatPage, "Anti-Aim (Jitter)", function(on)
 		local hum = getHumanoid()
 		if hum then hum.AutoRotate = true end
 	end
-end)
+end, false, "combat.antiAim")
 
 createSlider(combatPage, "spinSpeed", "Spin Speed")
 
@@ -2000,31 +2017,31 @@ createHeader(espPage, "ESP")
 
 createToggle(espPage, "Highlight", function(on)
 	esp.highlight = on
-end)
+end, false, "esp.highlight")
 
 createToggle(espPage, "Names", function(on)
 	esp.names = on
-end)
+end, false, "esp.names")
 
 createToggle(espPage, "Distance", function(on)
 	esp.dist = on
-end)
+end, false, "esp.dist")
 
 createToggle(espPage, "Health Bar", function(on)
 	esp.health = on
-end)
+end, false, "esp.health")
 
 createToggle(espPage, "Tracers", function(on)
 	esp.tracers = on
-end)
+end, false, "esp.tracers")
 
 createToggle(espPage, "Skeleton", function(on)
 	esp.skeleton = on
-end)
+end, false, "esp.skeleton")
 
 createToggle(espPage, "Team Check (hide teammates)", function(on)
 	esp.team = on
-end)
+end, false, "esp.team")
 
 createSlider(espPage, "espRange", "Max Distance")
 createSlider(espPage, "espName", "Name Size")
@@ -2032,12 +2049,453 @@ createSlider(espPage, "espLine", "Tracer Thickness")
 createSlider(espPage, "espBone", "Skeleton Thickness")
 
 local colorBtn
+local function syncColorBtnText()
+	if colorBtn then
+		colorBtn.Text = "COLOR: " .. string.upper(ESP_COLORS[espColorIndex][1])
+	end
+end
+
 colorBtn = createButton(espPage, "COLOR: " .. string.upper(ESP_COLORS[1][1]), function()
 	espColorIndex = espColorIndex % #ESP_COLORS + 1
 	espColor = ESP_COLORS[espColorIndex][2]
-	colorBtn.Text = "COLOR: " .. string.upper(ESP_COLORS[espColorIndex][1])
+	syncColorBtnText()
 	applyESPColor()
 end)
+
+---------------------------------------------------------------------
+-- CONFIG / SETTINGS SEKMESİ
+---------------------------------------------------------------------
+local CONFIG_FOLDER = "144KmhPeekConfigs"
+local memoryConfigs = {}
+local rebuildConfigList = nil
+
+local function hasFileIO()
+	return typeof(writefile) == "function"
+		and typeof(readfile) == "function"
+		and typeof(isfile) == "function"
+		and typeof(makefolder) == "function"
+		and typeof(isfolder) == "function"
+end
+
+if hasFileIO() and not isfolder(CONFIG_FOLDER) then
+	pcall(makefolder, CONFIG_FOLDER)
+end
+
+local function normalizeConfigName(raw)
+	local s = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	s = s:gsub("[^%w_%-]", "_")
+	if s == "" then
+		s = "default"
+	end
+	return s
+end
+
+local function serializeConfig()
+	return {
+		values = {
+			speed = values.speed,
+			jump = values.jump,
+			fly = values.fly,
+			gravity = values.gravity,
+			fov = values.fov,
+			size = values.size,
+			time = values.time,
+			espRange = values.espRange,
+			espLine = values.espLine,
+			espName = values.espName,
+			espBone = values.espBone,
+			aimFov = values.aimFov,
+			aimSmooth = values.aimSmooth,
+			hitboxSize = values.hitboxSize,
+			spinSpeed = values.spinSpeed,
+		},
+		touched = {
+			speed = touched.speed,
+			jump = touched.jump,
+			fov = touched.fov,
+			size = touched.size,
+			time = touched.time,
+		},
+		toggles = {
+			flying = flying,
+			noclip = noclip,
+			infJump = infJump,
+			clickTP = clickTP,
+			loopSpeed = loopSpeed,
+			loopJump = loopJump,
+			antiKnock = antiKnock,
+			thirdPerson = thirdPerson,
+			fullbright = fullbright,
+			fogOff = fogOff,
+		},
+		combat = {
+			aimbot = combat.aimbot,
+			showFov = combat.showFov,
+			wallCheck = combat.wallCheck,
+			teamCheck = combat.teamCheck,
+			headTarget = combat.headTarget,
+			hitbox = combat.hitbox,
+			spinbot = combat.spinbot,
+			antiAim = combat.antiAim,
+		},
+		esp = {
+			highlight = esp.highlight,
+			names = esp.names,
+			dist = esp.dist,
+			health = esp.health,
+			tracers = esp.tracers,
+			skeleton = esp.skeleton,
+			team = esp.team,
+		},
+		espColorIndex = espColorIndex,
+	}
+end
+
+local function applyLoadedConfig(cfg)
+	if type(cfg) ~= "table" then return end
+
+	if type(cfg.touched) == "table" then
+		for k, v in pairs(cfg.touched) do
+			if touched[k] ~= nil then
+				touched[k] = not not v
+			end
+		end
+	end
+
+	if type(cfg.values) == "table" then
+		for k, v in pairs(cfg.values) do
+			if values[k] ~= nil and tonumber(v) then
+				local min = LIMITS[k] and LIMITS[k][1] or -math.huge
+				local max = LIMITS[k] and LIMITS[k][2] or math.huge
+				values[k] = math.clamp(math.floor(tonumber(v) + 0.5), min, max)
+				if sliderSetters[k] then
+					sliderSetters[k](values[k], true)
+				end
+			end
+		end
+	end
+
+	if type(cfg.espColorIndex) == "number" then
+		espColorIndex = math.clamp(math.floor(cfg.espColorIndex), 1, #ESP_COLORS)
+		espColor = ESP_COLORS[espColorIndex][2]
+		syncColorBtnText()
+		applyESPColor()
+	end
+
+	if type(cfg.combat) == "table" then
+		for k, v in pairs(cfg.combat) do
+			if combat[k] ~= nil then
+				combat[k] = not not v
+				if toggleSetters["combat." .. k] then
+					toggleSetters["combat." .. k](combat[k], true)
+				end
+			end
+		end
+		syncTargetPartText()
+		if not combat.hitbox then
+			restoreHitboxes()
+		end
+	end
+
+	if type(cfg.esp) == "table" then
+		for k, v in pairs(cfg.esp) do
+			if esp[k] ~= nil then
+				esp[k] = not not v
+				if toggleSetters["esp." .. k] then
+					toggleSetters["esp." .. k](esp[k], true)
+				end
+			end
+		end
+	end
+
+	if type(cfg.toggles) == "table" then
+		local t = cfg.toggles
+		if t.loopSpeed ~= nil then
+			loopSpeed = not not t.loopSpeed
+			if toggleSetters.loopSpeed then toggleSetters.loopSpeed(loopSpeed, true) end
+		end
+		if t.loopJump ~= nil then
+			loopJump = not not t.loopJump
+			if toggleSetters.loopJump then toggleSetters.loopJump(loopJump, true) end
+		end
+		if t.infJump ~= nil then
+			infJump = not not t.infJump
+			if toggleSetters.infJump then toggleSetters.infJump(infJump, true) end
+		end
+		if t.clickTP ~= nil then
+			clickTP = not not t.clickTP
+			if toggleSetters.clickTP then toggleSetters.clickTP(clickTP, true) end
+		end
+		if t.noclip ~= nil then
+			noclip = not not t.noclip
+			if toggleSetters.noclip then toggleSetters.noclip(noclip, true) end
+			if not noclip then restoreCollision() end
+		end
+		if t.flying ~= nil then
+			flying = not not t.flying
+			if toggleSetters.flying then toggleSetters.flying(flying, true) end
+			if flying then startFly() else stopFly() end
+		end
+		if t.antiKnock ~= nil then
+			antiKnock = not not t.antiKnock
+			if toggleSetters.antiKnock then toggleSetters.antiKnock(antiKnock, true) end
+			setKnockStates(not antiKnock)
+		end
+		if t.thirdPerson ~= nil then
+			thirdPerson = not not t.thirdPerson
+			if toggleSetters.thirdPerson then toggleSetters.thirdPerson(thirdPerson, true) end
+			if thirdPerson then enableThirdPerson() else disableThirdPerson() end
+		end
+		if t.fullbright ~= nil then
+			fullbright = not not t.fullbright
+			if toggleSetters.fullbright then toggleSetters.fullbright(fullbright, true) end
+			if fullbright then enableFullbright() else disableFullbright() end
+		end
+		if t.fogOff ~= nil then
+			fogOff = not not t.fogOff
+			if toggleSetters.fogOff then toggleSetters.fogOff(fogOff, true) end
+			if fogOff then enableFogOff() else disableFogOff() end
+		end
+	end
+
+	touched.speed = true
+	touched.jump = true
+	applyStats()
+
+	if touched.size then
+		task.spawn(applySize)
+	end
+
+	workspace.Gravity = values.gravity
+
+	local cam = workspace.CurrentCamera
+	if cam then
+		touched.fov = true
+		cam.FieldOfView = values.fov
+	end
+
+	touched.time = true
+	Lighting.ClockTime = values.time
+
+	if not (combat.spinbot or combat.antiAim) then
+		local hum = getHumanoid()
+		if hum then hum.AutoRotate = true end
+	end
+end
+
+local function saveConfigProfile(rawName)
+	local key = normalizeConfigName(rawName)
+	local payload = serializeConfig()
+	memoryConfigs[key] = payload
+	if hasFileIO() then
+		pcall(writefile, CONFIG_FOLDER .. "/" .. key .. ".json", HttpService:JSONEncode(payload))
+	end
+	return key
+end
+
+local function loadConfigProfile(rawName)
+	local key = normalizeConfigName(rawName)
+	local data = memoryConfigs[key]
+
+	if not data and hasFileIO() then
+		local path = CONFIG_FOLDER .. "/" .. key .. ".json"
+		if isfile(path) then
+			local ok, decoded = pcall(function()
+				return HttpService:JSONDecode(readfile(path))
+			end)
+			if ok and type(decoded) == "table" then
+				data = decoded
+				memoryConfigs[key] = decoded
+			end
+		end
+	end
+
+	if type(data) == "table" then
+		applyLoadedConfig(data)
+		return true, key
+	end
+	return false, key
+end
+
+local function deleteConfigProfile(rawName)
+	local key = normalizeConfigName(rawName)
+	memoryConfigs[key] = nil
+	if hasFileIO() then
+		local path = CONFIG_FOLDER .. "/" .. key .. ".json"
+		if isfile(path) and typeof(delfile) == "function" then
+			pcall(delfile, path)
+		end
+	end
+	return key
+end
+
+local function listConfigProfiles()
+	local names, seen = {}, {}
+	for k in pairs(memoryConfigs) do
+		seen[k] = true
+		table.insert(names, k)
+	end
+	if hasFileIO() and typeof(listfiles) == "function" then
+		local ok, files = pcall(listfiles, CONFIG_FOLDER)
+		if ok and type(files) == "table" then
+			for _, f in ipairs(files) do
+				local n = tostring(f):match("([^/\\]+)%.json$")
+				if n and not seen[n] then
+					seen[n] = true
+					table.insert(names, n)
+				end
+			end
+		end
+	end
+	table.sort(names)
+	return names
+end
+
+local settingsPage = createTab("Settings")
+createHeader(settingsPage, "Config Manager")
+
+local cfgNameRow = new("Frame", {
+	Size = UDim2.new(1, 0, 0, 30),
+	BackgroundTransparency = 1,
+	LayoutOrder = nextOrder(settingsPage),
+}, settingsPage)
+
+local cfgNameBox = new("TextBox", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = PANEL,
+	TextColor3 = TEXT,
+	PlaceholderText = "Config name (e.g. ranked)...",
+	PlaceholderColor3 = Color3.fromRGB(110, 165, 190),
+	Font = FONT,
+	TextSize = 14,
+	Text = "",
+	ClearTextOnFocus = false,
+}, cfgNameRow)
+corner(cfgNameBox, 4)
+stroke(cfgNameBox, CYAN, 1)
+
+local cfgStatusLbl = new("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 20),
+	BackgroundTransparency = 1,
+	TextColor3 = CYAN,
+	Font = FONT,
+	TextSize = 13,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Text = hasFileIO() and "Storage: File + Memory" or "Storage: Memory",
+	LayoutOrder = nextOrder(settingsPage),
+}, settingsPage)
+
+local cfgBtnRow = new("Frame", {
+	Size = UDim2.new(1, 0, 0, 30),
+	BackgroundTransparency = 1,
+	LayoutOrder = nextOrder(settingsPage),
+}, settingsPage)
+
+local saveConfBtn = new("TextButton", {
+	Size = UDim2.new(0.49, 0, 1, 0),
+	Position = UDim2.fromScale(0, 0),
+	BackgroundColor3 = PANEL,
+	TextColor3 = CYAN,
+	Font = FONT,
+	TextSize = 13,
+	Text = "SAVE CONF",
+}, cfgBtnRow)
+corner(saveConfBtn, 4)
+stroke(saveConfBtn, CYAN, 1)
+
+local loadConfBtn = new("TextButton", {
+	Size = UDim2.new(0.49, 0, 1, 0),
+	Position = UDim2.fromScale(0.51, 0),
+	BackgroundColor3 = PANEL,
+	TextColor3 = CYAN,
+	Font = FONT,
+	TextSize = 13,
+	Text = "LOAD CONF",
+}, cfgBtnRow)
+corner(loadConfBtn, 4)
+stroke(loadConfBtn, CYAN, 1)
+
+local delConfBtn = createButton(settingsPage, "DELETE CONF", function()
+	local deleted = deleteConfigProfile(cfgNameBox.Text)
+	if rebuildConfigList then
+		rebuildConfigList()
+	end
+	cfgStatusLbl.Text = "Deleted: " .. deleted
+end)
+
+new("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 20),
+	BackgroundTransparency = 1,
+	TextColor3 = CYAN,
+	Font = FONT,
+	TextSize = 15,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Text = "Saved Configs",
+	LayoutOrder = nextOrder(settingsPage),
+}, settingsPage)
+
+local cfgListHolder = new("Frame", {
+	Size = UDim2.new(1, 0, 0, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundTransparency = 1,
+	LayoutOrder = nextOrder(settingsPage),
+}, settingsPage)
+new("UIListLayout", {
+	Padding = UDim.new(0, 6),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+}, cfgListHolder)
+
+rebuildConfigList = function()
+	clearHolder(cfgListHolder)
+	local names = listConfigProfiles()
+	if #names == 0 then
+		new("TextLabel", {
+			Size = UDim2.new(1, 0, 0, 24),
+			BackgroundTransparency = 1,
+			TextColor3 = TEXT,
+			Font = FONT,
+			TextSize = 13,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Text = "No saved configs yet.",
+			LayoutOrder = 1,
+		}, cfgListHolder)
+		return
+	end
+
+	for i, cfgName in ipairs(names) do
+		local b = new("TextButton", {
+			Size = UDim2.new(1, 0, 0, 28),
+			BackgroundColor3 = PANEL,
+			TextColor3 = CYAN,
+			Font = FONT,
+			TextSize = 13,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Text = "  Load -> " .. cfgName,
+			ClipsDescendants = true,
+			LayoutOrder = i,
+		}, cfgListHolder)
+		corner(b, 4)
+		stroke(b, CYAN, 1)
+		b.MouseButton1Click:Connect(function()
+			cfgNameBox.Text = cfgName
+			local ok, used = loadConfigProfile(cfgName)
+			cfgStatusLbl.Text = ok and ("Loaded: " .. used) or ("Not found: " .. used)
+		end)
+	end
+end
+
+saveConfBtn.MouseButton1Click:Connect(function()
+	local savedKey = saveConfigProfile(cfgNameBox.Text)
+	rebuildConfigList()
+	cfgStatusLbl.Text = "Saved: " .. savedKey
+end)
+
+loadConfBtn.MouseButton1Click:Connect(function()
+	local ok, usedKey = loadConfigProfile(cfgNameBox.Text)
+	cfgStatusLbl.Text = ok and ("Loaded: " .. usedKey) or ("Not found: " .. usedKey)
+end)
+
+rebuildConfigList()
 
 ---------------------------------------------------------------------
 -- ALT BUTONLAR VE MENÜ AÇ/KAPA

@@ -2282,3 +2282,565 @@ createToggle(espPage, "Tracers", function(on)
 end, false, "esp.tracers")
 
 createToggle(espPage, "Skeleton", function(on)
+	esp.skeleton = on
+end, false, "esp.skeleton")
+
+createToggle(espPage, "Team Check (hide teammates)", function(on)
+	esp.team = on
+end, false, "esp.team")
+
+createSlider(espPage, "espRange", "Max Distance")
+createSlider(espPage, "espName", "Name Size")
+createSlider(espPage, "espLine", "Tracer Thickness")
+createSlider(espPage, "espBone", "Skeleton Thickness")
+
+local colorBtn
+local function syncColorBtnText()
+	if colorBtn then
+		colorBtn.Text = "COLOR: " .. string.upper(ESP_COLORS[espColorIndex][1])
+	end
+end
+
+colorBtn = createButton(espPage, "COLOR: " .. string.upper(ESP_COLORS[1][1]), function()
+	espColorIndex = espColorIndex % #ESP_COLORS + 1
+	espColor = ESP_COLORS[espColorIndex][2]
+	syncColorBtnText()
+	applyESPColor()
+end)
+
+---------------------------------------------------------------------
+-- CONFIG / SETTINGS SEKMESİ
+---------------------------------------------------------------------
+local CONFIG_FOLDER = "144KmhPeekConfigs"
+local memoryConfigs = {}
+local rebuildConfigList = nil
+
+local function hasFileIO()
+	return typeof(writefile) == "function"
+		and typeof(readfile) == "function"
+		and typeof(isfile) == "function"
+		and typeof(makefolder) == "function"
+		and typeof(isfolder) == "function"
+end
+
+if hasFileIO() and not isfolder(CONFIG_FOLDER) then
+	pcall(makefolder, CONFIG_FOLDER)
+end
+
+local function normalizeConfigName(raw)
+	local s = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	s = s:gsub("[^%w_%-]", "_")
+	if s == "" then
+		s = "default"
+	end
+	return s
+end
+
+local function serializeConfig()
+	return {
+		values = {
+			speed = values.speed,
+			jump = values.jump,
+			fly = values.fly,
+			cframeSpeed = values.cframeSpeed,
+			freeCamSpeed = values.freeCamSpeed,
+			gravity = values.gravity,
+			fov = values.fov,
+			size = values.size,
+			time = values.time,
+			espRange = values.espRange,
+			espLine = values.espLine,
+			espName = values.espName,
+			espBone = values.espBone,
+			aimFov = values.aimFov,
+			aimSmooth = values.aimSmooth,
+			hitboxSize = values.hitboxSize,
+			spinSpeed = values.spinSpeed,
+		},
+		touched = {
+			speed = touched.speed,
+			jump = touched.jump,
+			fov = touched.fov,
+			size = touched.size,
+			time = touched.time,
+		},
+		toggles = {
+			flying = flying,
+			cframeSpeedEnabled = cframeSpeedEnabled,
+			walkOnWater = walkOnWater,
+			noclip = noclip,
+			infJump = infJump,
+			clickTP = clickTP,
+			loopSpeed = loopSpeed,
+			loopJump = loopJump,
+			antiKnock = antiKnock,
+			antiAFK = antiAFK,
+			freeCamEnabled = freeCamEnabled,
+			thirdPerson = thirdPerson,
+			fullbright = fullbright,
+			fogOff = fogOff,
+		},
+		combat = {
+			aimbot = combat.aimbot,
+			showFov = combat.showFov,
+			wallCheck = combat.wallCheck,
+			teamCheck = combat.teamCheck,
+			headTarget = combat.headTarget,
+			hitbox = combat.hitbox,
+			spinbot = combat.spinbot,
+			antiAim = combat.antiAim,
+		},
+		esp = {
+			highlight = esp.highlight,
+			names = esp.names,
+			dist = esp.dist,
+			health = esp.health,
+			tracers = esp.tracers,
+			skeleton = esp.skeleton,
+			team = esp.team,
+		},
+		espColorIndex = espColorIndex,
+	}
+end
+
+local function applyLoadedConfig(cfg)
+	if type(cfg) ~= "table" then return end
+
+	if type(cfg.touched) == "table" then
+		for k, v in pairs(cfg.touched) do
+			if touched[k] ~= nil then
+				touched[k] = not not v
+			end
+		end
+	end
+
+	if type(cfg.values) == "table" then
+		for k, v in pairs(cfg.values) do
+			if values[k] ~= nil and tonumber(v) then
+				local min = LIMITS[k] and LIMITS[k][1] or -math.huge
+				local max = LIMITS[k] and LIMITS[k][2] or math.huge
+				values[k] = math.clamp(math.floor(tonumber(v) + 0.5), min, max)
+				if sliderSetters[k] then
+					sliderSetters[k](values[k], true)
+				end
+			end
+		end
+	end
+
+	if type(cfg.espColorIndex) == "number" then
+		espColorIndex = math.clamp(math.floor(cfg.espColorIndex), 1, #ESP_COLORS)
+		espColor = ESP_COLORS[espColorIndex][2]
+		syncColorBtnText()
+		applyESPColor()
+	end
+
+	if type(cfg.combat) == "table" then
+		for k, v in pairs(cfg.combat) do
+			if combat[k] ~= nil then
+				combat[k] = not not v
+				if toggleSetters["combat." .. k] then
+					toggleSetters["combat." .. k](combat[k], true)
+				end
+			end
+		end
+		syncTargetPartText()
+		if not combat.hitbox then
+			restoreHitboxes()
+		end
+	end
+
+	if type(cfg.esp) == "table" then
+		for k, v in pairs(cfg.esp) do
+			if esp[k] ~= nil then
+				esp[k] = not not v
+				if toggleSetters["esp." .. k] then
+					toggleSetters["esp." .. k](esp[k], true)
+				end
+			end
+		end
+	end
+
+	if type(cfg.toggles) == "table" then
+		local t = cfg.toggles
+		if t.loopSpeed ~= nil then
+			loopSpeed = not not t.loopSpeed
+			if toggleSetters.loopSpeed then toggleSetters.loopSpeed(loopSpeed, true) end
+		end
+		if t.loopJump ~= nil then
+			loopJump = not not t.loopJump
+			if toggleSetters.loopJump then toggleSetters.loopJump(loopJump, true) end
+		end
+		if t.cframeSpeedEnabled ~= nil then
+			cframeSpeedEnabled = not not t.cframeSpeedEnabled
+			if toggleSetters.cframeSpeedEnabled then toggleSetters.cframeSpeedEnabled(cframeSpeedEnabled, true) end
+		end
+		if t.walkOnWater ~= nil then
+			walkOnWater = not not t.walkOnWater
+			if toggleSetters.walkOnWater then toggleSetters.walkOnWater(walkOnWater, true) end
+		end
+		if t.infJump ~= nil then
+			infJump = not not t.infJump
+			if toggleSetters.infJump then toggleSetters.infJump(infJump, true) end
+		end
+		if t.clickTP ~= nil then
+			clickTP = not not t.clickTP
+			if toggleSetters.clickTP then toggleSetters.clickTP(clickTP, true) end
+		end
+		if t.noclip ~= nil then
+			noclip = not not t.noclip
+			if toggleSetters.noclip then toggleSetters.noclip(noclip, true) end
+			if not noclip then restoreCollision() end
+		end
+		if t.flying ~= nil then
+			flying = not not t.flying
+			if toggleSetters.flying then toggleSetters.flying(flying, true) end
+			if flying then startFly() else stopFly() end
+		end
+		if t.antiKnock ~= nil then
+			antiKnock = not not t.antiKnock
+			if toggleSetters.antiKnock then toggleSetters.antiKnock(antiKnock, true) end
+			setKnockStates(not antiKnock)
+		end
+		if t.antiAFK ~= nil then
+			antiAFK = not not t.antiAFK
+			if toggleSetters.antiAFK then toggleSetters.antiAFK(antiAFK, true) end
+		end
+		if t.freeCamEnabled ~= nil then
+			freeCamEnabled = not not t.freeCamEnabled
+			if toggleSetters.freeCamEnabled then toggleSetters.freeCamEnabled(freeCamEnabled, true) end
+			if freeCamEnabled then startFreeCam() else stopFreeCam() end
+		end
+		if t.thirdPerson ~= nil then
+			thirdPerson = not not t.thirdPerson
+			if toggleSetters.thirdPerson then toggleSetters.thirdPerson(thirdPerson, true) end
+			if thirdPerson then enableThirdPerson() else disableThirdPerson() end
+		end
+		if t.fullbright ~= nil then
+			fullbright = not not t.fullbright
+			if toggleSetters.fullbright then toggleSetters.fullbright(fullbright, true) end
+			if fullbright then enableFullbright() else disableFullbright() end
+		end
+		if t.fogOff ~= nil then
+			fogOff = not not t.fogOff
+			if toggleSetters.fogOff then toggleSetters.fogOff(fogOff, true) end
+			if fogOff then enableFogOff() else disableFogOff() end
+		end
+	end
+
+	touched.speed = true
+	touched.jump = true
+	applyStats()
+
+	if touched.size then
+		task.spawn(applySize)
+	end
+
+	workspace.Gravity = values.gravity
+
+	local cam = workspace.CurrentCamera
+	if cam then
+		touched.fov = true
+		cam.FieldOfView = values.fov
+	end
+
+	touched.time = true
+	Lighting.ClockTime = values.time
+
+	if not (combat.spinbot or combat.antiAim) then
+		local hum = getHumanoid()
+		if hum then hum.AutoRotate = true end
+	end
+end
+
+local function saveConfigProfile(rawName)
+	local key = normalizeConfigName(rawName)
+	local payload = serializeConfig()
+	memoryConfigs[key] = payload
+	if hasFileIO() then
+		pcall(writefile, CONFIG_FOLDER .. "/" .. key .. ".json", HttpService:JSONEncode(payload))
+	end
+	return key
+end
+
+local function loadConfigProfile(rawName)
+	local key = normalizeConfigName(rawName)
+	local data = memoryConfigs[key]
+
+	if not data and hasFileIO() then
+		local path = CONFIG_FOLDER .. "/" .. key .. ".json"
+		if isfile(path) then
+			local ok, decoded = pcall(function()
+				return HttpService:JSONDecode(readfile(path))
+			end)
+			if ok and type(decoded) == "table" then
+				data = decoded
+				memoryConfigs[key] = decoded
+			end
+		end
+	end
+
+	if type(data) == "table" then
+		applyLoadedConfig(data)
+		return true, key
+	end
+	return false, key
+end
+
+local function deleteConfigProfile(rawName)
+	local key = normalizeConfigName(rawName)
+	memoryConfigs[key] = nil
+	if hasFileIO() then
+		local path = CONFIG_FOLDER .. "/" .. key .. ".json"
+		if isfile(path) and typeof(delfile) == "function" then
+			pcall(delfile, path)
+		end
+	end
+	return key
+end
+
+local function listConfigProfiles()
+	local names, seen = {}, {}
+	for k in pairs(memoryConfigs) do
+		seen[k] = true
+		table.insert(names, k)
+	end
+	if hasFileIO() and typeof(listfiles) == "function" then
+		local ok, files = pcall(listfiles, CONFIG_FOLDER)
+		if ok and type(files) == "table" then
+			for _, f in ipairs(files) do
+				local n = tostring(f):match("([^/\\]+)%.json$")
+				if n and not seen[n] then
+					seen[n] = true
+					table.insert(names, n)
+				end
+			end
+		end
+	end
+	table.sort(names)
+	return names
+end
+
+local settingsPage = createTab("Settings")
+createHeader(settingsPage, "Config Manager")
+
+local cfgNameRow = new("Frame", {
+	Size = UDim2.new(1, 0, 0, 30),
+	BackgroundTransparency = 1,
+	LayoutOrder = nextOrder(settingsPage),
+}, settingsPage)
+
+local cfgNameBox = new("TextBox", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = PANEL,
+	TextColor3 = TEXT,
+	PlaceholderText = "Config name (e.g. ranked)...",
+	PlaceholderColor3 = Color3.fromRGB(110, 165, 190),
+	Font = FONT,
+	TextSize = 14,
+	Text = "",
+	ClearTextOnFocus = false,
+}, cfgNameRow)
+corner(cfgNameBox, 4)
+stroke(cfgNameBox, CYAN, 1)
+
+local cfgStatusLbl = new("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 20),
+	BackgroundTransparency = 1,
+	TextColor3 = CYAN,
+	Font = FONT,
+	TextSize = 13,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Text = hasFileIO() and "Storage: File + Memory" or "Storage: Memory",
+	LayoutOrder = nextOrder(settingsPage),
+}, settingsPage)
+
+local cfgBtnRow = new("Frame", {
+	Size = UDim2.new(1, 0, 0, 30),
+	BackgroundTransparency = 1,
+	LayoutOrder = nextOrder(settingsPage),
+}, settingsPage)
+
+local saveConfBtn = new("TextButton", {
+	Size = UDim2.new(0.49, 0, 1, 0),
+	Position = UDim2.fromScale(0, 0),
+	BackgroundColor3 = PANEL,
+	TextColor3 = CYAN,
+	Font = FONT,
+	TextSize = 13,
+	Text = "SAVE CONF",
+}, cfgBtnRow)
+corner(saveConfBtn, 4)
+stroke(saveConfBtn, CYAN, 1)
+
+local loadConfBtn = new("TextButton", {
+	Size = UDim2.new(0.49, 0, 1, 0),
+	Position = UDim2.fromScale(0.51, 0),
+	BackgroundColor3 = PANEL,
+	TextColor3 = CYAN,
+	Font = FONT,
+	TextSize = 13,
+	Text = "LOAD CONF",
+}, cfgBtnRow)
+corner(loadConfBtn, 4)
+stroke(loadConfBtn, CYAN, 1)
+
+local delConfBtn = createButton(settingsPage, "DELETE CONF", function()
+	local deleted = deleteConfigProfile(cfgNameBox.Text)
+	if rebuildConfigList then
+		rebuildConfigList()
+	end
+	cfgStatusLbl.Text = "Deleted: " .. deleted
+end)
+
+new("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 20),
+	BackgroundTransparency = 1,
+	TextColor3 = CYAN,
+	Font = FONT,
+	TextSize = 15,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Text = "Saved Configs",
+	LayoutOrder = nextOrder(settingsPage),
+}, settingsPage)
+
+local cfgListHolder = new("Frame", {
+	Size = UDim2.new(1, 0, 0, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundTransparency = 1,
+	LayoutOrder = nextOrder(settingsPage),
+}, settingsPage)
+new("UIListLayout", {
+	Padding = UDim.new(0, 6),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+}, cfgListHolder)
+
+rebuildConfigList = function()
+	clearHolder(cfgListHolder)
+	local names = listConfigProfiles()
+	if #names == 0 then
+		new("TextLabel", {
+			Size = UDim2.new(1, 0, 0, 24),
+			BackgroundTransparency = 1,
+			TextColor3 = TEXT,
+			Font = FONT,
+			TextSize = 13,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Text = "No saved configs yet.",
+			LayoutOrder = 1,
+		}, cfgListHolder)
+		return
+	end
+
+	for i, cfgName in ipairs(names) do
+		local b = new("TextButton", {
+			Size = UDim2.new(1, 0, 0, 28),
+			BackgroundColor3 = PANEL,
+			TextColor3 = CYAN,
+			Font = FONT,
+			TextSize = 13,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Text = "  Load -> " .. cfgName,
+			ClipsDescendants = true,
+			LayoutOrder = i,
+		}, cfgListHolder)
+		corner(b, 4)
+		stroke(b, CYAN, 1)
+		b.MouseButton1Click:Connect(function()
+			cfgNameBox.Text = cfgName
+			local ok, used = loadConfigProfile(cfgName)
+			cfgStatusLbl.Text = ok and ("Loaded: " .. used) or ("Not found: " .. used)
+		end)
+	end
+end
+
+saveConfBtn.MouseButton1Click:Connect(function()
+	local savedKey = saveConfigProfile(cfgNameBox.Text)
+	rebuildConfigList()
+	cfgStatusLbl.Text = "Saved: " .. savedKey
+end)
+
+loadConfBtn.MouseButton1Click:Connect(function()
+	local ok, usedKey = loadConfigProfile(cfgNameBox.Text)
+	cfgStatusLbl.Text = ok and ("Loaded: " .. usedKey) or ("Not found: " .. usedKey)
+end)
+
+rebuildConfigList()
+
+---------------------------------------------------------------------
+-- ALT BUTONLAR VE MENÜ AÇ/KAPA
+---------------------------------------------------------------------
+createFooterButton("RESET DEFAULTS", 120, 1, function()
+	freeCamEnabled = false
+	stopFreeCam()
+	if toggleSetters.freeCamEnabled then
+		toggleSetters.freeCamEnabled(false, true)
+	end
+	walkOnWater = false
+	if waterPart then
+		waterPart.Position = Vector3.new(0, -5000, 0)
+	end
+	if toggleSetters.walkOnWater then
+		toggleSetters.walkOnWater(false, true)
+	end
+	for _, fn in ipairs(resetFns) do
+		fn()
+	end
+end)
+
+createFooterButton("BACK", 60, 2, function()
+	setMenuVisible(false)
+end)
+
+local function toggleMenu()
+	setMenuVisible(not main.Visible)
+end
+
+local btnDragging, btnMoved = false, false
+local btnDragStart, btnStartPos
+
+toggleBtn.InputBegan:Connect(function(input)
+	if isPress(input) then
+		btnDragging = true
+		btnMoved = false
+		btnDragStart = input.Position
+		btnStartPos = toggleBtn.Position
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if btnDragging and isMove(input) then
+		local delta = input.Position - btnDragStart
+		if delta.Magnitude > 6 then
+			btnMoved = true
+		end
+		if btnMoved then
+			toggleBtn.Position = UDim2.new(
+				btnStartPos.X.Scale, btnStartPos.X.Offset + delta.X,
+				btnStartPos.Y.Scale, btnStartPos.Y.Offset + delta.Y
+			)
+		end
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if isPress(input) then
+		btnDragging = false
+	end
+end)
+
+toggleBtn.MouseButton1Click:Connect(function()
+	if btnMoved then
+		btnMoved = false
+		return
+	end
+	toggleMenu()
+end)
+
+UserInputService.InputBegan:Connect(function(input, processed)
+	if processed then return end
+	if input.KeyCode == TOGGLE_KEY then
+		toggleMenu()
+	end
+end)
+
+updateSize(true)

@@ -378,13 +378,7 @@ local function startFreeCam()
 end
 
 local waterPart = nil
-
-local function destroyWaterPart()
-	if waterPart then
-		waterPart:Destroy()
-		waterPart = nil
-	end
-end
+local waterLockY = nil
 
 local function ensureWaterPart()
 	if waterPart and waterPart.Parent then
@@ -392,7 +386,7 @@ local function ensureWaterPart()
 	end
 	local p = Instance.new("Part")
 	p.Name = "WalkOnWaterPlatform"
-	p.Size = Vector3.new(12, 1, 12)
+	p.Size = Vector3.new(16, 1, 16)
 	p.Anchored = true
 	p.CanCollide = true
 	p.Transparency = 1
@@ -402,31 +396,53 @@ local function ensureWaterPart()
 	return p
 end
 
+local function resetWaterPlatform()
+	waterLockY = nil
+	if waterPart then
+		waterPart.Position = Vector3.new(0, -5000, 0)
+	end
+end
+
 local function updateWalkOnWater(char, hum, root)
 	if not (walkOnWater and not flying and not noclip and char and hum and root and hum.Health > 0) then
-		if waterPart then
-			waterPart.Position = Vector3.new(0, -5000, 0)
-		end
+		resetWaterPlatform()
 		return
 	end
 
-	local rayOrigin = root.Position + Vector3.new(0, 1, 0)
-	local rayDir = Vector3.new(0, -14, 0)
+	local rayOrigin = root.Position + Vector3.new(0, 1.5, 0)
+	local rayDir = Vector3.new(0, -18, 0)
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	params.FilterDescendantsInstances = { char, waterPart }
 	params.IgnoreWater = false
 
 	local result = workspace:Raycast(rayOrigin, rayDir, params)
-	if result and result.Material == Enum.Material.Water then
+	local overWater = result and result.Material == Enum.Material.Water
+	local overVoid = result == nil
+
+	if overWater or overVoid then
 		local part = ensureWaterPart()
-		local targetY = result.Position.Y - 0.5
-		if root.Position.Y < result.Position.Y + 2.5 then
-			targetY = math.min(targetY, root.Position.Y - 3.0)
+		local footY = root.Position.Y - (hum.HipHeight + 1.5)
+		if waterLockY == nil then
+			if overWater then
+				waterLockY = math.min(footY, result.Position.Y)
+			else
+				waterLockY = footY
+			end
 		end
-		part.CFrame = CFrame.new(root.Position.X, targetY, root.Position.Z)
-	elseif waterPart then
-		waterPart.Position = Vector3.new(0, -5000, 0)
+		if root.AssemblyLinearVelocity.Y < 0 and root.Position.Y <= waterLockY + 3.5 then
+			root.AssemblyLinearVelocity = Vector3.new(
+				root.AssemblyLinearVelocity.X,
+				0,
+				root.AssemblyLinearVelocity.Z
+			)
+		end
+		part.CFrame = CFrame.new(root.Position.X, waterLockY - 0.5, root.Position.Z)
+	else
+		waterLockY = nil
+		if waterPart then
+			waterPart.Position = Vector3.new(0, -5000, 0)
+		end
 	end
 end
 
@@ -991,6 +1007,7 @@ end
 player.CharacterAdded:Connect(function(char)
 	char:WaitForChild("Humanoid")
 	char:WaitForChild("HumanoidRootPart")
+	resetWaterPlatform()
 	applyStats()
 	if touched.size then
 		task.spawn(applySize)
@@ -1857,8 +1874,8 @@ end, false, "cframeSpeedEnabled")
 
 createToggle(movement, "Walk on Water", function(on)
 	walkOnWater = on
-	if not on and waterPart then
-		waterPart.Position = Vector3.new(0, -5000, 0)
+	if not on then
+		resetWaterPlatform()
 	end
 end, false, "walkOnWater")
 
@@ -2477,6 +2494,7 @@ local function applyLoadedConfig(cfg)
 		if t.walkOnWater ~= nil then
 			walkOnWater = not not t.walkOnWater
 			if toggleSetters.walkOnWater then toggleSetters.walkOnWater(walkOnWater, true) end
+			if not walkOnWater then resetWaterPlatform() end
 		end
 		if t.infJump ~= nil then
 			infJump = not not t.infJump
@@ -2776,9 +2794,7 @@ createFooterButton("RESET DEFAULTS", 120, 1, function()
 		toggleSetters.freeCamEnabled(false, true)
 	end
 	walkOnWater = false
-	if waterPart then
-		waterPart.Position = Vector3.new(0, -5000, 0)
-	end
+	resetWaterPlatform()
 	if toggleSetters.walkOnWater then
 		toggleSetters.walkOnWater(false, true)
 	end

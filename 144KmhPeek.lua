@@ -1,7 +1,6 @@
--- LocalScript: StarterPlayer > StarterPlayerScripts içine koy
+local RunService = game:GetService("RunService")
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
-local RunService = game:Ghttps://github.com/144KmhPeek/144KmhPeek.lua/tree/mainetService("RunService")
 local Lighting = game:GetService("Lighting")
 local TweenService = game:GetService("TweenService")
 

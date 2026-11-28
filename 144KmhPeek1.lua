@@ -16,7 +16,7 @@ for _, name in ipairs({ "Peek144MainGui", "Peek144ConfigGui", "PeekExtrasGui" })
 end
 
 -- Resimli MENU butonu icin Texture ID'ni buraya gir
-local MENU_IMAGE = ""
+local MENU_IMAGE = "rbxassetid://88009437924535"
 
 local DEFAULTS = {
 	speed = 16,

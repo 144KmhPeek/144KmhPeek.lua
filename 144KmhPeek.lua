@@ -386,7 +386,7 @@ local function ensureWaterPart()
 	end
 	local p = Instance.new("Part")
 	p.Name = "WalkOnWaterPlatform"
-	p.Size = Vector3.new(16, 1, 16)
+	p.Size = Vector3.new(26, 6, 26)
 	p.Anchored = true
 	p.CanCollide = true
 	p.Transparency = 1
@@ -403,41 +403,109 @@ local function resetWaterPlatform()
 	end
 end
 
+local function isKillLayer(part)
+	if not (part and part:IsA("BasePart")) then return false end
+	local nameLower = string.lower(part.Name)
+	if string.find(nameLower, "kill", 1, true)
+		or string.find(nameLower, "lava", 1, true)
+		or string.find(nameLower, "void", 1, true)
+		or string.find(nameLower, "death", 1, true)
+		or string.find(nameLower, "acid", 1, true)
+		or string.find(nameLower, "laser", 1, true) then
+		return true
+	end
+	if part:FindFirstChildOfClass("TouchTransmitter") then
+		return true
+	end
+	return false
+end
+
+local function findHighestKillLayerBelow(char, root)
+	local highestTopY = nil
+	local boxCenter = root.Position - Vector3.new(0, 18, 0)
+	local boxSize = Vector3.new(24, 36, 24)
+
+	local overlapParams = OverlapParams.new()
+	overlapParams.FilterType = Enum.RaycastFilterType.Exclude
+	overlapParams.FilterDescendantsInstances = { char, waterPart }
+
+	local parts = workspace:GetPartBoundsInBox(CFrame.new(boxCenter), boxSize, overlapParams)
+	for _, p in ipairs(parts) do
+		if isKillLayer(p) then
+			local topY = p.Position.Y + (p.Size.Y / 2)
+			if topY <= root.Position.Y + 4 then
+				if highestTopY == nil or topY > highestTopY then
+					highestTopY = topY
+				end
+			end
+		end
+	end
+
+	return highestTopY
+end
+
+local function isWalkableSupport(part)
+	if not (part and part:IsA("BasePart")) then return false end
+	if isKillLayer(part) then return false end
+	if not part.CanCollide then return false end
+	if part.Transparency >= 0.95 then return false end
+	return true
+end
+
 local function updateWalkOnWater(char, hum, root)
 	if not (walkOnWater and not flying and not noclip and char and hum and root and hum.Health > 0) then
 		resetWaterPlatform()
 		return
 	end
 
+	local footY = root.Position.Y - (hum.HipHeight + 1.5)
+	local killTopY = findHighestKillLayerBelow(char, root)
+
 	local rayOrigin = root.Position + Vector3.new(0, 1.5, 0)
-	local rayDir = Vector3.new(0, -18, 0)
+	local rayDir = Vector3.new(0, -28, 0)
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	params.FilterDescendantsInstances = { char, waterPart }
 	params.IgnoreWater = false
 
 	local result = workspace:Raycast(rayOrigin, rayDir, params)
+	local hitKill = result and isKillLayer(result.Instance)
 	local overWater = result and result.Material == Enum.Material.Water
-	local overVoid = result == nil
+	local hasSolidGroundBelow = result and not overWater and not hitKill and isWalkableSupport(result.Instance)
 
-	if overWater or overVoid then
+	if killTopY ~= nil or hitKill or not hasSolidGroundBelow then
 		local part = ensureWaterPart()
-		local footY = root.Position.Y - (hum.HipHeight + 1.5)
+		local desiredY = footY
+
+		if killTopY ~= nil then
+			desiredY = math.max(desiredY, killTopY + 1.2)
+		end
+		if hitKill and result then
+			local hitTop = result.Position.Y + 1.2
+			desiredY = math.max(desiredY, hitTop)
+		end
+
 		if waterLockY == nil then
-			if overWater then
+			if overWater and result and killTopY == nil and not hitKill then
 				waterLockY = math.min(footY, result.Position.Y)
 			else
-				waterLockY = footY
+				waterLockY = desiredY
+			end
+		else
+			if desiredY > waterLockY then
+				waterLockY = desiredY
 			end
 		end
-		if root.AssemblyLinearVelocity.Y < 0 and root.Position.Y <= waterLockY + 3.5 then
+
+		if root.Position.Y < waterLockY + 1.5 then
 			root.AssemblyLinearVelocity = Vector3.new(
 				root.AssemblyLinearVelocity.X,
-				0,
+				math.max(0, root.AssemblyLinearVelocity.Y),
 				root.AssemblyLinearVelocity.Z
 			)
 		end
-		part.CFrame = CFrame.new(root.Position.X, waterLockY - 0.5, root.Position.Z)
+
+		part.CFrame = CFrame.new(root.Position.X, waterLockY - (part.Size.Y / 2), root.Position.Z)
 	else
 		waterLockY = nil
 		if waterPart then

@@ -9,6 +9,7 @@ local VirtualUser = game:GetService("VirtualUser")
 
 local player = Players.LocalPlayer
 local TOGGLE_KEY = Enum.KeyCode.M
+local CORRECT_KEY = "key_dkow1osp139woad"
 
 -- Menü butonunun resmi: Roblox'a yüklediğin resmin ID'sini yaz
 -- Örnek: "rbxassetid://1234567890"  (boş bırakırsan yazı gösterir)
@@ -1279,7 +1280,7 @@ local function nextOrder(page)
 end
 
 ---------------------------------------------------------------------
--- ANA PENCERE
+-- ANA PENCERE VE KEY SİSTEMİ
 ---------------------------------------------------------------------
 local gui = new("ScreenGui", {
 	Name = "ModMenu",
@@ -1346,15 +1347,101 @@ local function setMenuVisible(v)
 	else
 		local closeTween = tweenProp(mainScale, closeInfo, { Scale = 0.88 })
 		closeTween.Completed:Connect(function(playbackState)
-			if playbackState == Enum.PlaybackState.Completed and token == animToken and not main.Visible then
-				main.Visible = false
-			elseif playbackState == Enum.PlaybackState.Completed and token == animToken then
+			if playbackState == Enum.PlaybackState.Completed and token == animToken then
 				main.Visible = false
 				mainScale.Scale = 1
 			end
 		end)
 	end
 end
+
+local keyUnlocked = false
+
+local function checkKey(inputKey)
+	local clean = tostring(inputKey or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if clean == "" then
+		return false, "Key boş olamaz."
+	end
+	if clean == CORRECT_KEY then
+		return true, "Key doğrulandı!"
+	end
+	return false, "Hatalı key!"
+end
+
+local keyFrame = new("Frame", {
+	Size = UDim2.fromOffset(310, 165),
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5),
+	BackgroundColor3 = BG,
+	BackgroundTransparency = 0.06,
+	Visible = true,
+	ZIndex = 10,
+}, gui)
+corner(keyFrame, 8)
+stroke(keyFrame, CYAN, 2)
+
+new("TextLabel", {
+	Size = UDim2.new(1, -20, 0, 28),
+	Position = UDim2.fromOffset(10, 10),
+	BackgroundTransparency = 1,
+	TextColor3 = CYAN,
+	Font = FONT,
+	TextSize = 17,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Text = "144KmhPeek - KEY SYSTEM",
+	ZIndex = 11,
+}, keyFrame)
+
+local keyBox = new("TextBox", {
+	Size = UDim2.new(1, -24, 0, 32),
+	Position = UDim2.fromOffset(12, 46),
+	BackgroundColor3 = PANEL,
+	TextColor3 = TEXT,
+	PlaceholderText = "Enter key...",
+	PlaceholderColor3 = Color3.fromRGB(110, 165, 190),
+	Font = FONT,
+	TextSize = 14,
+	Text = "",
+	ClearTextOnFocus = false,
+	ZIndex = 11,
+}, keyFrame)
+corner(keyBox, 4)
+stroke(keyBox, CYAN, 1)
+
+local statusLbl = new("TextLabel", {
+	Size = UDim2.new(1, -24, 0, 20),
+	Position = UDim2.fromOffset(12, 84),
+	BackgroundTransparency = 1,
+	TextColor3 = TEXT,
+	Font = FONT,
+	TextSize = 13,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Text = "Devam etmek için key gir.",
+	ZIndex = 11,
+}, keyFrame)
+
+local submitBtn = new("TextButton", {
+	Size = UDim2.new(1, -24, 0, 32),
+	Position = UDim2.fromOffset(12, 112),
+	BackgroundColor3 = PANEL,
+	TextColor3 = CYAN,
+	Font = FONT,
+	TextSize = 14,
+	Text = "VERIFY KEY",
+	ZIndex = 11,
+}, keyFrame)
+corner(submitBtn, 4)
+stroke(submitBtn, CYAN, 1)
+
+submitBtn.MouseButton1Click:Connect(function()
+	local ok, msg = checkKey(keyBox.Text)
+	statusLbl.Text = msg
+	if ok then
+		keyUnlocked = true
+		keyFrame.Visible = false
+		setMenuVisible(true)
+	end
+end)
 
 local titleBar = new("Frame", {
 	Size = UDim2.new(1, 0, 0, 36),
@@ -2818,6 +2905,10 @@ createFooterButton("BACK", 60, 2, function()
 end)
 
 local function toggleMenu()
+	if not keyUnlocked then
+		keyFrame.Visible = not keyFrame.Visible
+		return
+	end
 	setMenuVisible(not main.Visible)
 end
 

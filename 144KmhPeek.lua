@@ -1293,13 +1293,12 @@ local function hasKeyFileIO()
 		and typeof(isfolder) == "function"
 end
 
-if hasKeyFileIO() and not isfolder(CONFIG_FOLDER) then
-	pcall(makefolder, CONFIG_FOLDER)
-end
-
 local function readSavedKey()
 	if not hasKeyFileIO() then return nil end
 	local ok, content = pcall(function()
+		if not isfolder(CONFIG_FOLDER) then
+			return nil
+		end
 		if isfile(KEY_FILE_PATH) then
 			return readfile(KEY_FILE_PATH)
 		end
@@ -1313,10 +1312,12 @@ end
 
 local function saveVerifiedKey(keyStr)
 	if not hasKeyFileIO() then return end
-	if not isfolder(CONFIG_FOLDER) then
-		pcall(makefolder, CONFIG_FOLDER)
-	end
-	pcall(writefile, KEY_FILE_PATH, keyStr)
+	pcall(function()
+		if not isfolder(CONFIG_FOLDER) then
+			makefolder(CONFIG_FOLDER)
+		end
+		writefile(KEY_FILE_PATH, keyStr)
+	end)
 end
 
 local gui = new("ScreenGui", {
@@ -1348,7 +1349,11 @@ if MENU_IMAGE == "" then
 	}, toggleBtn)
 end
 
-local alreadySaved = (readSavedKey() == CORRECT_KEY)
+local alreadySaved = false
+pcall(function()
+	alreadySaved = (readSavedKey() == CORRECT_KEY)
+end)
+
 local keyUnlocked = alreadySaved
 
 local main = new("Frame", {
@@ -1363,7 +1368,7 @@ corner(main, 8)
 stroke(main, CYAN, 2)
 
 local mainScale = new("UIScale", {
-	Scale = alreadySaved and 1 or 0.88,
+	Scale = 1,
 }, main)
 
 local animToken = 0
@@ -2475,8 +2480,12 @@ local function hasFileIO()
 		and typeof(isfolder) == "function"
 end
 
-if hasFileIO() and not isfolder(CONFIG_FOLDER) then
-	pcall(makefolder, CONFIG_FOLDER)
+if hasFileIO() then
+	pcall(function()
+		if not isfolder(CONFIG_FOLDER) then
+			makefolder(CONFIG_FOLDER)
+		end
+	end)
 end
 
 local function normalizeConfigName(raw)
@@ -2721,14 +2730,15 @@ local function loadConfigProfile(rawName)
 
 	if not data and hasFileIO() then
 		local path = CONFIG_FOLDER .. "/" .. key .. ".json"
-		if isfile(path) then
-			local ok, decoded = pcall(function()
+		local ok, decoded = pcall(function()
+			if isfile(path) then
 				return HttpService:JSONDecode(readfile(path))
-			end)
-			if ok and type(decoded) == "table" then
-				data = decoded
-				memoryConfigs[key] = decoded
 			end
+			return nil
+		end)
+		if ok and type(decoded) == "table" then
+			data = decoded
+			memoryConfigs[key] = decoded
 		end
 	end
 
@@ -2744,8 +2754,12 @@ local function deleteConfigProfile(rawName)
 	memoryConfigs[key] = nil
 	if hasFileIO() then
 		local path = CONFIG_FOLDER .. "/" .. key .. ".json"
-		if isfile(path) and typeof(delfile) == "function" then
-			pcall(delfile, path)
+		if typeof(delfile) == "function" then
+			pcall(function()
+				if isfile(path) then
+					delfile(path)
+				end
+			end)
 		end
 	end
 	return key

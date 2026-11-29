@@ -1280,8 +1280,45 @@ local function nextOrder(page)
 end
 
 ---------------------------------------------------------------------
--- ANA PENCERE VE KEY SİSTEMİ
+-- ANA PENCERE VE KEY SİSTEMİ (DOSYA KAYITLI)
 ---------------------------------------------------------------------
+local CONFIG_FOLDER = "144KmhPeekConfigs"
+local KEY_FILE_PATH = CONFIG_FOLDER .. "/saved_key.txt"
+
+local function hasKeyFileIO()
+	return typeof(writefile) == "function"
+		and typeof(readfile) == "function"
+		and typeof(isfile) == "function"
+		and typeof(makefolder) == "function"
+		and typeof(isfolder) == "function"
+end
+
+if hasKeyFileIO() and not isfolder(CONFIG_FOLDER) then
+	pcall(makefolder, CONFIG_FOLDER)
+end
+
+local function readSavedKey()
+	if not hasKeyFileIO() then return nil end
+	local ok, content = pcall(function()
+		if isfile(KEY_FILE_PATH) then
+			return readfile(KEY_FILE_PATH)
+		end
+		return nil
+	end)
+	if ok and type(content) == "string" then
+		return content:gsub("^%s+", ""):gsub("%s+$", "")
+	end
+	return nil
+end
+
+local function saveVerifiedKey(keyStr)
+	if not hasKeyFileIO() then return end
+	if not isfolder(CONFIG_FOLDER) then
+		pcall(makefolder, CONFIG_FOLDER)
+	end
+	pcall(writefile, KEY_FILE_PATH, keyStr)
+end
+
 local gui = new("ScreenGui", {
 	Name = "ModMenu",
 	ResetOnSpawn = false,
@@ -1311,19 +1348,22 @@ if MENU_IMAGE == "" then
 	}, toggleBtn)
 end
 
+local alreadySaved = (readSavedKey() == CORRECT_KEY)
+local keyUnlocked = alreadySaved
+
 local main = new("Frame", {
 	Size = UDim2.fromOffset(400, 300),
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.5),
 	BackgroundColor3 = BG,
 	BackgroundTransparency = 0.08,
-	Visible = false,
+	Visible = alreadySaved,
 }, gui)
 corner(main, 8)
 stroke(main, CYAN, 2)
 
 local mainScale = new("UIScale", {
-	Scale = 0.88,
+	Scale = alreadySaved and 1 or 0.88,
 }, main)
 
 local animToken = 0
@@ -1355,15 +1395,14 @@ local function setMenuVisible(v)
 	end
 end
 
-local keyUnlocked = false
-
 local function checkKey(inputKey)
 	local clean = tostring(inputKey or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	if clean == "" then
 		return false, "Key boş olamaz."
 	end
 	if clean == CORRECT_KEY then
-		return true, "Key doğrulandı!"
+		saveVerifiedKey(clean)
+		return true, "Key doğrulandı ve kaydedildi!"
 	end
 	return false, "Hatalı key!"
 end
@@ -1374,7 +1413,7 @@ local keyFrame = new("Frame", {
 	Position = UDim2.fromScale(0.5, 0.5),
 	BackgroundColor3 = BG,
 	BackgroundTransparency = 0.06,
-	Visible = true,
+	Visible = not alreadySaved,
 	ZIndex = 10,
 }, gui)
 corner(keyFrame, 8)
@@ -2425,7 +2464,6 @@ end)
 ---------------------------------------------------------------------
 -- CONFIG / SETTINGS SEKMESİ
 ---------------------------------------------------------------------
-local CONFIG_FOLDER = "144KmhPeekConfigs"
 local memoryConfigs = {}
 local rebuildConfigList = nil
 

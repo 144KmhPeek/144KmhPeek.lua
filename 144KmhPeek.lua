@@ -8,6 +8,11 @@ local TeleportService = game:GetService("TeleportService")
 local VirtualUser = game:GetService("VirtualUser")
 
 local player = Players.LocalPlayer
+while not player do
+	Players.PlayerAdded:Wait()
+	player = Players.LocalPlayer
+end
+
 local TOGGLE_KEY = Enum.KeyCode.M
 
 -- Menü butonunun resmi: Roblox'a yüklediğin resmin ID'sini yaz
@@ -15,26 +20,20 @@ local TOGGLE_KEY = Enum.KeyCode.M
 local MENU_IMAGE = "rbxassetid://88009437924535"
 
 local function getGuiParent()
-	local target = nil
-	if typeof(gethui) == "function" then
-		pcall(function()
-			target = gethui()
-		end)
+	local pg = player:FindFirstChildOfClass("PlayerGui")
+	if not pg then
+		pg = player:WaitForChild("PlayerGui", 10)
 	end
-	if not target and player then
-		target = player:FindFirstChildOfClass("PlayerGui")
-		if not target then
-			pcall(function()
-				target = player:WaitForChild("PlayerGui", 5)
-			end)
+	if pg then
+		return pg
+	end
+	if typeof(gethui) == "function" then
+		local ok, res = pcall(gethui)
+		if ok and res then
+			return res
 		end
 	end
-	if not target then
-		pcall(function()
-			target = game:GetService("CoreGui")
-		end)
-	end
-	return target
+	return game:GetService("CoreGui")
 end
 
 local guiParent = getGuiParent()
@@ -48,6 +47,7 @@ local DEFAULTS = {
 	freeCamSpeed = 50,
 	gravity = math.floor(workspace.Gravity + 0.5),
 	fov = math.floor((workspace.CurrentCamera and workspace.CurrentCamera.FieldOfView or 70) + 0.5),
+	camSmooth = 10,
 	size = 100, -- yüzde
 	time = math.floor(Lighting.ClockTime + 0.5) % 25,
 	espRange = 1000,
@@ -67,6 +67,7 @@ local LIMITS = {
 	freeCamSpeed = { 10, 250 },
 	gravity = { 0, 400 },
 	fov = { 30, 120 },
+	camSmooth = { 1, 30 },
 	size = { 50, 300 },
 	time = { 0, 24 },
 	espRange = { 50, 2000 },
@@ -79,30 +80,17 @@ local LIMITS = {
 	spinSpeed = { 5, 100 },
 }
 
-local values = {
-	speed = DEFAULTS.speed,
-	jump = DEFAULTS.jump,
-	fly = DEFAULTS.fly,
-	cframeSpeed = DEFAULTS.cframeSpeed,
-	freeCamSpeed = DEFAULTS.freeCamSpeed,
-	gravity = DEFAULTS.gravity,
-	fov = DEFAULTS.fov,
-	size = DEFAULTS.size,
-	time = DEFAULTS.time,
-	espRange = DEFAULTS.espRange,
-	espLine = DEFAULTS.espLine,
-	espName = DEFAULTS.espName,
-	espBone = DEFAULTS.espBone,
-	aimFov = DEFAULTS.aimFov,
-	aimSmooth = DEFAULTS.aimSmooth,
-	hitboxSize = DEFAULTS.hitboxSize,
-	spinSpeed = DEFAULTS.spinSpeed,
-}
+local values = {}
+for k, v in pairs(DEFAULTS) do
+	values[k] = v
+end
+
 local touched = { speed = false, jump = false, fov = false, size = false, time = false }
 local loopSpeed, loopJump, flying, cframeSpeedEnabled, walkOnWater = false, false, false, false, false
 local noclip, infJump, clickTP = false, false, false
 local antiAFK, freeCamEnabled = false, false
 local thirdPerson = false
+local camLockFov, noCamShake = false, false
 local camOriginal = nil
 local fullbright, fogOff = false, false
 local fbOriginal, fogOriginal = nil, nil
@@ -192,7 +180,9 @@ local function applySize()
 		player.CharacterAppearanceLoaded:Wait()
 	end
 	if char ~= player.Character or not char.Parent then return end
-	char:ScaleTo(values.size / 100)
+	pcall(function()
+		char:ScaleTo(values.size / 100)
+	end)
 end
 
 local function returnToSpawn()
@@ -227,15 +217,13 @@ local function rejoinServer()
 	end
 end
 
-if player then
-	player.Idled:Connect(function()
-		if not antiAFK then return end
-		pcall(function()
-			VirtualUser:CaptureController()
-			VirtualUser:ClickButton2(Vector2.zero)
-		end)
+player.Idled:Connect(function()
+	if not antiAFK then return end
+	pcall(function()
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton2(Vector2.zero)
 	end)
-end
+end)
 
 local savedPositions = {}
 local refreshTeleportUI = nil
@@ -286,7 +274,6 @@ local function teleportToPlayer(targetPlr)
 end
 
 local function enableThirdPerson()
-	if not player then return end
 	camOriginal = {
 		mode = player.CameraMode,
 		min = player.CameraMinZoomDistance,
@@ -303,7 +290,7 @@ local function enableThirdPerson()
 end
 
 local function disableThirdPerson()
-	if camOriginal and player then
+	if camOriginal then
 		player.CameraMode = camOriginal.mode
 		player.CameraMinZoomDistance = camOriginal.min
 		player.CameraMaxZoomDistance = camOriginal.max
@@ -552,7 +539,7 @@ local espGui = Instance.new("ScreenGui")
 espGui.Name = "ModMenuESP"
 espGui.ResetOnSpawn = false
 espGui.IgnoreGuiInset = true
-espGui.DisplayOrder = -1
+espGui.DisplayOrder = 5
 espGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 espGui.Parent = guiParent
 
@@ -1042,26 +1029,24 @@ local function applyCFrameSpeed(dt, char, hum, root)
 	end
 end
 
-if player then
-	player.CharacterAdded:Connect(function(char)
-		char:WaitForChild("Humanoid")
-		char:WaitForChild("HumanoidRootPart")
-		resetWaterPlatform()
-		applyStats()
-		if touched.size then
-			task.spawn(applySize)
-		end
-		if antiKnock then
-			setKnockStates(false)
-		end
-		if flying then
-			startFly()
-		end
-		if freeCamEnabled then
-			startFreeCam()
-		end
-	end)
-end
+player.CharacterAdded:Connect(function(char)
+	char:WaitForChild("Humanoid")
+	char:WaitForChild("HumanoidRootPart")
+	resetWaterPlatform()
+	applyStats()
+	if touched.size then
+		task.spawn(applySize)
+	end
+	if antiKnock then
+		setKnockStates(false)
+	end
+	if flying then
+		startFly()
+	end
+	if freeCamEnabled then
+		startFreeCam()
+	end
+end)
 
 local noclipOriginal = setmetatable({}, { __mode = "k" })
 
@@ -1124,10 +1109,18 @@ local spinAngle = 0
 local jitterSide = 1
 
 RunService.RenderStepped:Connect(function(dt)
-	if touched.fov then
-		local cam = workspace.CurrentCamera
-		if cam and cam.FieldOfView ~= values.fov then
-			cam.FieldOfView = values.fov
+	local cam = workspace.CurrentCamera
+	if cam and (touched.fov or camLockFov) then
+		local alpha = math.clamp(dt * values.camSmooth, 0.1, 1)
+		if math.abs(cam.FieldOfView - values.fov) > 0.05 then
+			cam.FieldOfView = cam.FieldOfView + (values.fov - cam.FieldOfView) * alpha
+		end
+	end
+
+	if noCamShake and cam and not freeCamEnabled then
+		local hum = getHumanoid()
+		if hum and hum.CameraOffset.Magnitude > 0.01 then
+			hum.CameraOffset = hum.CameraOffset:Lerp(Vector3.zero, math.clamp(dt * 15, 0, 1))
 		end
 	end
 
@@ -1145,7 +1138,6 @@ RunService.RenderStepped:Connect(function(dt)
 	fovCircle.Visible = combat.aimbot and combat.showFov
 
 	if combat.aimbot then
-		local cam = workspace.CurrentCamera
 		local target = cam and getClosestTarget()
 		if target then
 			local goal = CFrame.lookAt(cam.CFrame.Position, target.Position)
@@ -1160,7 +1152,7 @@ RunService.Heartbeat:Connect(function(dt)
 	local hum = getHumanoid()
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 
-	if thirdPerson and player then
+	if thirdPerson then
 		if player.CameraMode ~= Enum.CameraMode.Classic then
 			player.CameraMode = Enum.CameraMode.Classic
 		end
@@ -1269,12 +1261,14 @@ local BG = Color3.fromRGB(8, 22, 38)
 local PANEL = Color3.fromRGB(12, 36, 58)
 local OFF = Color3.fromRGB(30, 50, 70)
 local ON = Color3.fromRGB(0, 170, 210)
-local FONT = Enum.Font.SciFi
+local FONT = Enum.Font.GothamBold
 
 local function new(class, props, parent)
 	local obj = Instance.new(class)
 	for k, v in pairs(props) do
-		obj[k] = v
+		pcall(function()
+			obj[k] = v
+		end)
 	end
 	obj.Parent = parent
 	return obj
@@ -1316,6 +1310,7 @@ local CONFIG_FOLDER = "144KmhPeekConfigs"
 local gui = new("ScreenGui", {
 	Name = "ModMenu",
 	ResetOnSpawn = false,
+	DisplayOrder = 100,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 }, guiParent)
 
@@ -1327,6 +1322,7 @@ local toggleBtn = new("ImageButton", {
 	Image = MENU_IMAGE,
 	ScaleType = Enum.ScaleType.Crop,
 	AutoButtonColor = true,
+	ZIndex = 10,
 }, gui)
 corner(toggleBtn, 10)
 stroke(toggleBtn, CYAN, 2)
@@ -1339,6 +1335,7 @@ if MENU_IMAGE == "" then
 		Font = Enum.Font.GothamBold,
 		TextSize = 14,
 		Text = "MENU",
+		ZIndex = 11,
 	}, toggleBtn)
 end
 
@@ -1349,6 +1346,7 @@ local main = new("Frame", {
 	BackgroundColor3 = BG,
 	BackgroundTransparency = 0.08,
 	Visible = true,
+	ZIndex = 5,
 }, gui)
 corner(main, 8)
 stroke(main, CYAN, 2)
@@ -1360,9 +1358,12 @@ local mainScale = new("UIScale", {
 local animToken = 0
 
 local function tweenProp(obj, info, goal)
-	local tw = TweenService:Create(obj, info, goal)
-	tw:Play()
-	return tw
+	local ok, tw = pcall(function()
+		local t = TweenService:Create(obj, info, goal)
+		t:Play()
+		return t
+	end)
+	return ok and tw or nil
 end
 
 local function setMenuVisible(v)
@@ -1377,12 +1378,16 @@ local function setMenuVisible(v)
 		tweenProp(mainScale, openInfo, { Scale = 1 })
 	else
 		local closeTween = tweenProp(mainScale, closeInfo, { Scale = 0.88 })
-		closeTween.Completed:Connect(function(playbackState)
-			if playbackState == Enum.PlaybackState.Completed and token == animToken then
-				main.Visible = false
-				mainScale.Scale = 1
-			end
-		end)
+		if closeTween then
+			closeTween.Completed:Connect(function(playbackState)
+				if playbackState == Enum.PlaybackState.Completed and token == animToken then
+					main.Visible = false
+					mainScale.Scale = 1
+				end
+			end)
+		else
+			main.Visible = false
+		end
 	end
 end
 
@@ -1454,7 +1459,7 @@ local closeBtn = new("TextButton", {
 	Font = Enum.Font.GothamBold,
 	TextSize = 14,
 	Text = "X",
-	ZIndex = 5,
+	ZIndex = 12,
 }, main)
 corner(closeBtn, 15)
 stroke(closeBtn, Color3.fromRGB(255, 70, 80), 2)
@@ -1526,10 +1531,12 @@ local minimized, maximized = false, false
 
 local function updateSize(instant)
 	local vp = gui.AbsoluteSize
-	local w, h = math.min(400, vp.X - 20), 300
+	local vx = vp.X > 0 and vp.X or 1280
+	local vy = vp.Y > 0 and vp.Y or 720
+	local w, h = math.min(400, vx - 20), 300
 	if maximized then
-		w = math.min(620, vp.X - 20)
-		h = math.min(360, vp.Y - 20)
+		w = math.min(620, vx - 20)
+		h = math.min(360, vy - 20)
 	end
 	if minimized then
 		h = 36
@@ -2254,6 +2261,43 @@ createToggle(worldPage, "Free Cam", function(on)
 	end
 end, false, "freeCamEnabled")
 
+local cameraPage = createTab("Camera")
+createHeader(cameraPage, "Camera")
+
+createToggle(cameraPage, "Lock FOV", function(on)
+	camLockFov = on
+	if on then
+		touched.fov = true
+	end
+end, false, "camLockFov")
+
+createToggle(cameraPage, "Reduce Camera Shake", function(on)
+	noCamShake = on
+end, false, "noCamShake")
+
+createSlider(cameraPage, "camSmooth", "Camera Smoothing")
+
+createButton(cameraPage, "RESET CAMERA", function()
+	camLockFov = false
+	noCamShake = false
+	stopFreeCam()
+	disableThirdPerson()
+	if toggleSetters.camLockFov then toggleSetters.camLockFov(false, true) end
+	if toggleSetters.noCamShake then toggleSetters.noCamShake(false, true) end
+	if toggleSetters.freeCamEnabled then toggleSetters.freeCamEnabled(false, true) end
+	if toggleSetters.thirdPerson then toggleSetters.thirdPerson(false, true) end
+
+	local cam = workspace.CurrentCamera
+	local hum = getHumanoid()
+	if cam then
+		cam.CameraType = Enum.CameraType.Custom
+		cam.FieldOfView = 70
+		if hum then
+			cam.CameraSubject = hum
+		end
+	end
+end)
+
 local combatPage = createTab("Combat")
 createHeader(combatPage, "Combat")
 
@@ -2406,6 +2450,7 @@ local function serializeConfig()
 			freeCamSpeed = values.freeCamSpeed,
 			gravity = values.gravity,
 			fov = values.fov,
+			camSmooth = values.camSmooth,
 			size = values.size,
 			time = values.time,
 			espRange = values.espRange,
@@ -2437,6 +2482,8 @@ local function serializeConfig()
 			antiAFK = antiAFK,
 			freeCamEnabled = freeCamEnabled,
 			thirdPerson = thirdPerson,
+			camLockFov = camLockFov,
+			noCamShake = noCamShake,
 			fullbright = fullbright,
 			fogOff = fogOff,
 		},
@@ -2575,6 +2622,14 @@ local function applyLoadedConfig(cfg)
 			thirdPerson = not not t.thirdPerson
 			if toggleSetters.thirdPerson then toggleSetters.thirdPerson(thirdPerson, true) end
 			if thirdPerson then enableThirdPerson() else disableThirdPerson() end
+		end
+		if t.camLockFov ~= nil then
+			camLockFov = not not t.camLockFov
+			if toggleSetters.camLockFov then toggleSetters.camLockFov(camLockFov, true) end
+		end
+		if t.noCamShake ~= nil then
+			noCamShake = not not t.noCamShake
+			if toggleSetters.noCamShake then toggleSetters.noCamShake(noCamShake, true) end
 		end
 		if t.fullbright ~= nil then
 			fullbright = not not t.fullbright
@@ -2846,6 +2901,10 @@ createFooterButton("RESET DEFAULTS", 120, 1, function()
 	if toggleSetters.walkOnWater then
 		toggleSetters.walkOnWater(false, true)
 	end
+	camLockFov = false
+	noCamShake = false
+	if toggleSetters.camLockFov then toggleSetters.camLockFov(false, true) end
+	if toggleSetters.noCamShake then toggleSetters.noCamShake(false, true) end
 	for _, fn in ipairs(resetFns) do
 		fn()
 	end
@@ -2908,3 +2967,5 @@ UserInputService.InputBegan:Connect(function(input, processed)
 end)
 
 updateSize(true)
+main.Visible = true
+mainScale.Scale = 1

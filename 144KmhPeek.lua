@@ -15,6 +15,31 @@ local CORRECT_KEY = "key_dkow1osp139woad"
 -- Örnek: "rbxassetid://1234567890"  (boş bırakırsan yazı gösterir)
 local MENU_IMAGE = "rbxassetid://88009437924535"
 
+local function getGuiParent()
+	local target = nil
+	if typeof(gethui) == "function" then
+		pcall(function()
+			target = gethui()
+		end)
+	end
+	if not target and player then
+		target = player:FindFirstChildOfClass("PlayerGui")
+		if not target then
+			pcall(function()
+				target = player:WaitForChild("PlayerGui", 5)
+			end)
+		end
+	end
+	if not target then
+		pcall(function()
+			target = game:GetService("CoreGui")
+		end)
+	end
+	return target
+end
+
+local guiParent = getGuiParent()
+
 -- Ayarlar
 local DEFAULTS = {
 	speed = 16,
@@ -135,12 +160,12 @@ local combat = {
 -- KARAKTER, DÜNYA VE IŞINLANMA MANTIĞI
 ---------------------------------------------------------------------
 local function getHumanoid()
-	local char = player.Character
+	local char = player and player.Character
 	return char and char:FindFirstChildOfClass("Humanoid")
 end
 
 local function teleportRootToCFrame(targetCFrame)
-	local char = player.Character
+	local char = player and player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if not root then return false end
 	root.AssemblyLinearVelocity = Vector3.zero
@@ -162,7 +187,7 @@ local function applyStats()
 end
 
 local function applySize()
-	local char = player.Character
+	local char = player and player.Character
 	if not char then return end
 	if not player:HasAppearanceLoaded() then
 		player.CharacterAppearanceLoaded:Wait()
@@ -172,7 +197,7 @@ local function applySize()
 end
 
 local function returnToSpawn()
-	local spawnPoint = player.RespawnLocation
+	local spawnPoint = player and player.RespawnLocation
 	if not spawnPoint then
 		for _, obj in ipairs(workspace:GetDescendants()) do
 			if obj:IsA("SpawnLocation") then
@@ -203,19 +228,21 @@ local function rejoinServer()
 	end
 end
 
-player.Idled:Connect(function()
-	if not antiAFK then return end
-	pcall(function()
-		VirtualUser:CaptureController()
-		VirtualUser:ClickButton2(Vector2.zero)
+if player then
+	player.Idled:Connect(function()
+		if not antiAFK then return end
+		pcall(function()
+			VirtualUser:CaptureController()
+			VirtualUser:ClickButton2(Vector2.zero)
+		end)
 	end)
-end)
+end
 
 local savedPositions = {}
 local refreshTeleportUI = nil
 
 local function saveCurrentPosition(customName)
-	local char = player.Character
+	local char = player and player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if not root then return end
 
@@ -249,7 +276,7 @@ end
 
 local function teleportToPlayer(targetPlr)
 	if not targetPlr or targetPlr == player then return end
-	local myChar = player.Character
+	local myChar = player and player.Character
 	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
 	local targetChar = targetPlr.Character
 	local targetRoot = targetChar and targetChar:FindFirstChild("HumanoidRootPart")
@@ -260,6 +287,7 @@ local function teleportToPlayer(targetPlr)
 end
 
 local function enableThirdPerson()
+	if not player then return end
 	camOriginal = {
 		mode = player.CameraMode,
 		min = player.CameraMinZoomDistance,
@@ -269,14 +297,14 @@ local function enableThirdPerson()
 	player.CameraMaxZoomDistance = math.max(128, camOriginal.max)
 	player.CameraMinZoomDistance = 12
 	task.delay(0.15, function()
-		if thirdPerson then
+		if thirdPerson and player then
 			player.CameraMinZoomDistance = 2
 		end
 	end)
 end
 
 local function disableThirdPerson()
-	if camOriginal then
+	if camOriginal and player then
 		player.CameraMode = camOriginal.mode
 		player.CameraMinZoomDistance = camOriginal.min
 		player.CameraMaxZoomDistance = camOriginal.max
@@ -527,7 +555,7 @@ espGui.ResetOnSpawn = false
 espGui.IgnoreGuiInset = true
 espGui.DisplayOrder = -1
 espGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-espGui.Parent = player:WaitForChild("PlayerGui")
+espGui.Parent = guiParent
 
 local function makeLine()
 	local line = Instance.new("Frame")
@@ -716,10 +744,10 @@ local function updateESP(plr)
 		return
 	end
 
-	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	local myRoot = player and player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	local dist = myRoot and (root.Position - myRoot.Position).Magnitude or 0
 
-	local sameTeam = esp.team and plr.Team ~= nil and plr.Team == player.Team
+	local sameTeam = esp.team and plr.Team ~= nil and player and plr.Team == player.Team
 	if sameTeam or dist > values.espRange then
 		hideESP(plr)
 		return
@@ -804,7 +832,7 @@ local function isPartVisible(part, targetChar)
 	local direction = part.Position - origin
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { player.Character, targetChar }
+	params.FilterDescendantsInstances = { player and player.Character, targetChar }
 	local hit = workspace:Raycast(origin, direction, params)
 	return hit == nil
 end
@@ -819,7 +847,7 @@ local function getClosestTarget()
 
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr == player then continue end
-		if combat.teamCheck and plr.Team ~= nil and plr.Team == player.Team then
+		if combat.teamCheck and plr.Team ~= nil and player and plr.Team == player.Team then
 			continue
 		end
 
@@ -874,7 +902,7 @@ local function updateHitboxes()
 		local root = char and char:FindFirstChild("HumanoidRootPart")
 		if not root then continue end
 
-		local sameTeam = combat.teamCheck and plr.Team ~= nil and plr.Team == player.Team
+		local sameTeam = combat.teamCheck and plr.Team ~= nil and player and plr.Team == player.Team
 		if not hum or hum.Health <= 0 or sameTeam then
 			local orig = hitboxOriginal[root]
 			if orig then
@@ -931,7 +959,7 @@ end
 
 local function startFly()
 	stopFly()
-	local char = player.Character
+	local char = player and player.Character
 	local hum = getHumanoid()
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if not (hum and root) then return end
@@ -1015,24 +1043,26 @@ local function applyCFrameSpeed(dt, char, hum, root)
 	end
 end
 
-player.CharacterAdded:Connect(function(char)
-	char:WaitForChild("Humanoid")
-	char:WaitForChild("HumanoidRootPart")
-	resetWaterPlatform()
-	applyStats()
-	if touched.size then
-		task.spawn(applySize)
-	end
-	if antiKnock then
-		setKnockStates(false)
-	end
-	if flying then
-		startFly()
-	end
-	if freeCamEnabled then
-		startFreeCam()
-	end
-end)
+if player then
+	player.CharacterAdded:Connect(function(char)
+		char:WaitForChild("Humanoid")
+		char:WaitForChild("HumanoidRootPart")
+		resetWaterPlatform()
+		applyStats()
+		if touched.size then
+			task.spawn(applySize)
+		end
+		if antiKnock then
+			setKnockStates(false)
+		end
+		if flying then
+			startFly()
+		end
+		if freeCamEnabled then
+			startFreeCam()
+		end
+	end)
+end
 
 local noclipOriginal = setmetatable({}, { __mode = "k" })
 
@@ -1072,7 +1102,7 @@ UserInputService.InputEnded:Connect(function(input)
 	end
 
 	local cam = workspace.CurrentCamera
-	local char = player.Character
+	local char = player and player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if not (cam and root) then return end
 
@@ -1127,11 +1157,11 @@ RunService.RenderStepped:Connect(function(dt)
 end)
 
 RunService.Heartbeat:Connect(function(dt)
-	local char = player.Character
+	local char = player and player.Character
 	local hum = getHumanoid()
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 
-	if thirdPerson then
+	if thirdPerson and player then
 		if player.CameraMode ~= Enum.CameraMode.Classic then
 			player.CameraMode = Enum.CameraMode.Classic
 		end
@@ -1219,7 +1249,7 @@ end)
 
 RunService.Stepped:Connect(function()
 	if not noclip then return end
-	local char = player.Character
+	local char = player and player.Character
 	if not char then return end
 	for _, part in ipairs(char:GetDescendants()) do
 		if part:IsA("BasePart") then
@@ -1324,7 +1354,7 @@ local gui = new("ScreenGui", {
 	Name = "ModMenu",
 	ResetOnSpawn = false,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-}, player:WaitForChild("PlayerGui"))
+}, guiParent)
 
 local toggleBtn = new("ImageButton", {
 	Size = UDim2.fromOffset(52, 52),
@@ -2978,7 +3008,7 @@ end)
 
 UserInputService.InputChanged:Connect(function(input)
 	if btnDragging and isMove(input) then
-		local delta = input.Position - btnDragStart
+		local delta = input.Position - dragStart
 		if delta.Magnitude > 6 then
 			btnMoved = true
 		end

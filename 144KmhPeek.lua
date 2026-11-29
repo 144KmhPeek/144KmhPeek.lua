@@ -1417,7 +1417,7 @@ new("TextLabel", {
 	Font = FONT,
 	TextSize = 18,
 	TextXAlignment = Enum.TextXAlignment.Left,
-	Text = "144KmhPeek v1.00beta",
+	Text = "144KmhPeek v1.1",
 }, dragArea)
 
 local minBtn = new("TextButton", {

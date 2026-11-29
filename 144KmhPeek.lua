@@ -9,11 +9,35 @@ local VirtualUser = game:GetService("VirtualUser")
 
 local player = Players.LocalPlayer
 local TOGGLE_KEY = Enum.KeyCode.M
-local CORRECT_KEY = "key_dkow1osp139woad"
 
 -- Menü butonunun resmi: Roblox'a yüklediğin resmin ID'sini yaz
 -- Örnek: "rbxassetid://1234567890"  (boş bırakırsan yazı gösterir)
 local MENU_IMAGE = "rbxassetid://88009437924535"
+
+local function getGuiParent()
+	local target = nil
+	if typeof(gethui) == "function" then
+		pcall(function()
+			target = gethui()
+		end)
+	end
+	if not target and player then
+		target = player:FindFirstChildOfClass("PlayerGui")
+		if not target then
+			pcall(function()
+				target = player:WaitForChild("PlayerGui", 5)
+			end)
+		end
+	end
+	if not target then
+		pcall(function()
+			target = game:GetService("CoreGui")
+		end)
+	end
+	return target
+end
+
+local guiParent = getGuiParent()
 
 -- Ayarlar
 local DEFAULTS = {
@@ -135,12 +159,12 @@ local combat = {
 -- KARAKTER, DÜNYA VE IŞINLANMA MANTIĞI
 ---------------------------------------------------------------------
 local function getHumanoid()
-	local char = player.Character
+	local char = player and player.Character
 	return char and char:FindFirstChildOfClass("Humanoid")
 end
 
 local function teleportRootToCFrame(targetCFrame)
-	local char = player.Character
+	local char = player and player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if not root then return false end
 	root.AssemblyLinearVelocity = Vector3.zero
@@ -162,7 +186,7 @@ local function applyStats()
 end
 
 local function applySize()
-	local char = player.Character
+	local char = player and player.Character
 	if not char then return end
 	if not player:HasAppearanceLoaded() then
 		player.CharacterAppearanceLoaded:Wait()
@@ -172,7 +196,7 @@ local function applySize()
 end
 
 local function returnToSpawn()
-	local spawnPoint = player.RespawnLocation
+	local spawnPoint = player and player.RespawnLocation
 	if not spawnPoint then
 		for _, obj in ipairs(workspace:GetDescendants()) do
 			if obj:IsA("SpawnLocation") then
@@ -203,19 +227,21 @@ local function rejoinServer()
 	end
 end
 
-player.Idled:Connect(function()
-	if not antiAFK then return end
-	pcall(function()
-		VirtualUser:CaptureController()
-		VirtualUser:ClickButton2(Vector2.zero)
+if player then
+	player.Idled:Connect(function()
+		if not antiAFK then return end
+		pcall(function()
+			VirtualUser:CaptureController()
+			VirtualUser:ClickButton2(Vector2.zero)
+		end)
 	end)
-end)
+end
 
 local savedPositions = {}
 local refreshTeleportUI = nil
 
 local function saveCurrentPosition(customName)
-	local char = player.Character
+	local char = player and player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if not root then return end
 
@@ -249,7 +275,7 @@ end
 
 local function teleportToPlayer(targetPlr)
 	if not targetPlr or targetPlr == player then return end
-	local myChar = player.Character
+	local myChar = player and player.Character
 	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
 	local targetChar = targetPlr.Character
 	local targetRoot = targetChar and targetChar:FindFirstChild("HumanoidRootPart")
@@ -260,6 +286,7 @@ local function teleportToPlayer(targetPlr)
 end
 
 local function enableThirdPerson()
+	if not player then return end
 	camOriginal = {
 		mode = player.CameraMode,
 		min = player.CameraMinZoomDistance,
@@ -269,14 +296,14 @@ local function enableThirdPerson()
 	player.CameraMaxZoomDistance = math.max(128, camOriginal.max)
 	player.CameraMinZoomDistance = 12
 	task.delay(0.15, function()
-		if thirdPerson then
+		if thirdPerson and player then
 			player.CameraMinZoomDistance = 2
 		end
 	end)
 end
 
 local function disableThirdPerson()
-	if camOriginal then
+	if camOriginal and player then
 		player.CameraMode = camOriginal.mode
 		player.CameraMinZoomDistance = camOriginal.min
 		player.CameraMaxZoomDistance = camOriginal.max
@@ -527,7 +554,7 @@ espGui.ResetOnSpawn = false
 espGui.IgnoreGuiInset = true
 espGui.DisplayOrder = -1
 espGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-espGui.Parent = player:WaitForChild("PlayerGui")
+espGui.Parent = guiParent
 
 local function makeLine()
 	local line = Instance.new("Frame")
@@ -716,10 +743,10 @@ local function updateESP(plr)
 		return
 	end
 
-	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	local myRoot = player and player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	local dist = myRoot and (root.Position - myRoot.Position).Magnitude or 0
 
-	local sameTeam = esp.team and plr.Team ~= nil and plr.Team == player.Team
+	local sameTeam = esp.team and plr.Team ~= nil and player and plr.Team == player.Team
 	if sameTeam or dist > values.espRange then
 		hideESP(plr)
 		return
@@ -804,7 +831,7 @@ local function isPartVisible(part, targetChar)
 	local direction = part.Position - origin
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { player.Character, targetChar }
+	params.FilterDescendantsInstances = { player and player.Character, targetChar }
 	local hit = workspace:Raycast(origin, direction, params)
 	return hit == nil
 end
@@ -819,7 +846,7 @@ local function getClosestTarget()
 
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr == player then continue end
-		if combat.teamCheck and plr.Team ~= nil and plr.Team == player.Team then
+		if combat.teamCheck and plr.Team ~= nil and player and plr.Team == player.Team then
 			continue
 		end
 
@@ -874,7 +901,7 @@ local function updateHitboxes()
 		local root = char and char:FindFirstChild("HumanoidRootPart")
 		if not root then continue end
 
-		local sameTeam = combat.teamCheck and plr.Team ~= nil and plr.Team == player.Team
+		local sameTeam = combat.teamCheck and plr.Team ~= nil and player and plr.Team == player.Team
 		if not hum or hum.Health <= 0 or sameTeam then
 			local orig = hitboxOriginal[root]
 			if orig then
@@ -931,7 +958,7 @@ end
 
 local function startFly()
 	stopFly()
-	local char = player.Character
+	local char = player and player.Character
 	local hum = getHumanoid()
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if not (hum and root) then return end
@@ -1015,24 +1042,26 @@ local function applyCFrameSpeed(dt, char, hum, root)
 	end
 end
 
-player.CharacterAdded:Connect(function(char)
-	char:WaitForChild("Humanoid")
-	char:WaitForChild("HumanoidRootPart")
-	resetWaterPlatform()
-	applyStats()
-	if touched.size then
-		task.spawn(applySize)
-	end
-	if antiKnock then
-		setKnockStates(false)
-	end
-	if flying then
-		startFly()
-	end
-	if freeCamEnabled then
-		startFreeCam()
-	end
-end)
+if player then
+	player.CharacterAdded:Connect(function(char)
+		char:WaitForChild("Humanoid")
+		char:WaitForChild("HumanoidRootPart")
+		resetWaterPlatform()
+		applyStats()
+		if touched.size then
+			task.spawn(applySize)
+		end
+		if antiKnock then
+			setKnockStates(false)
+		end
+		if flying then
+			startFly()
+		end
+		if freeCamEnabled then
+			startFreeCam()
+		end
+	end)
+end
 
 local noclipOriginal = setmetatable({}, { __mode = "k" })
 
@@ -1072,7 +1101,7 @@ UserInputService.InputEnded:Connect(function(input)
 	end
 
 	local cam = workspace.CurrentCamera
-	local char = player.Character
+	local char = player and player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if not (cam and root) then return end
 
@@ -1127,11 +1156,11 @@ RunService.RenderStepped:Connect(function(dt)
 end)
 
 RunService.Heartbeat:Connect(function(dt)
-	local char = player.Character
+	local char = player and player.Character
 	local hum = getHumanoid()
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 
-	if thirdPerson then
+	if thirdPerson and player then
 		if player.CameraMode ~= Enum.CameraMode.Classic then
 			player.CameraMode = Enum.CameraMode.Classic
 		end
@@ -1219,7 +1248,7 @@ end)
 
 RunService.Stepped:Connect(function()
 	if not noclip then return end
-	local char = player.Character
+	local char = player and player.Character
 	if not char then return end
 	for _, part in ipairs(char:GetDescendants()) do
 		if part:IsA("BasePart") then
@@ -1280,13 +1309,15 @@ local function nextOrder(page)
 end
 
 ---------------------------------------------------------------------
--- ANA PENCERE VE KEY SİSTEMİ
+-- ANA PENCERE
 ---------------------------------------------------------------------
+local CONFIG_FOLDER = "144KmhPeekConfigs"
+
 local gui = new("ScreenGui", {
 	Name = "ModMenu",
 	ResetOnSpawn = false,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-}, player:WaitForChild("PlayerGui"))
+}, guiParent)
 
 local toggleBtn = new("ImageButton", {
 	Size = UDim2.fromOffset(52, 52),
@@ -1317,13 +1348,13 @@ local main = new("Frame", {
 	Position = UDim2.fromScale(0.5, 0.5),
 	BackgroundColor3 = BG,
 	BackgroundTransparency = 0.08,
-	Visible = false,
+	Visible = true,
 }, gui)
 corner(main, 8)
 stroke(main, CYAN, 2)
 
 local mainScale = new("UIScale", {
-	Scale = 0.88,
+	Scale = 1,
 }, main)
 
 local animToken = 0
@@ -1354,94 +1385,6 @@ local function setMenuVisible(v)
 		end)
 	end
 end
-
-local keyUnlocked = false
-
-local function checkKey(inputKey)
-	local clean = tostring(inputKey or ""):gsub("^%s+", ""):gsub("%s+$", "")
-	if clean == "" then
-		return false, "Key boş olamaz."
-	end
-	if clean == CORRECT_KEY then
-		return true, "Key doğrulandı!"
-	end
-	return false, "Hatalı key!"
-end
-
-local keyFrame = new("Frame", {
-	Size = UDim2.fromOffset(310, 165),
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.fromScale(0.5, 0.5),
-	BackgroundColor3 = BG,
-	BackgroundTransparency = 0.06,
-	Visible = true,
-	ZIndex = 10,
-}, gui)
-corner(keyFrame, 8)
-stroke(keyFrame, CYAN, 2)
-
-new("TextLabel", {
-	Size = UDim2.new(1, -20, 0, 28),
-	Position = UDim2.fromOffset(10, 10),
-	BackgroundTransparency = 1,
-	TextColor3 = CYAN,
-	Font = FONT,
-	TextSize = 17,
-	TextXAlignment = Enum.TextXAlignment.Left,
-	Text = "144KmhPeek - KEY SYSTEM",
-	ZIndex = 11,
-}, keyFrame)
-
-local keyBox = new("TextBox", {
-	Size = UDim2.new(1, -24, 0, 32),
-	Position = UDim2.fromOffset(12, 46),
-	BackgroundColor3 = PANEL,
-	TextColor3 = TEXT,
-	PlaceholderText = "Enter key...",
-	PlaceholderColor3 = Color3.fromRGB(110, 165, 190),
-	Font = FONT,
-	TextSize = 14,
-	Text = "",
-	ClearTextOnFocus = false,
-	ZIndex = 11,
-}, keyFrame)
-corner(keyBox, 4)
-stroke(keyBox, CYAN, 1)
-
-local statusLbl = new("TextLabel", {
-	Size = UDim2.new(1, -24, 0, 20),
-	Position = UDim2.fromOffset(12, 84),
-	BackgroundTransparency = 1,
-	TextColor3 = TEXT,
-	Font = FONT,
-	TextSize = 13,
-	TextXAlignment = Enum.TextXAlignment.Left,
-	Text = "Devam etmek için key gir.",
-	ZIndex = 11,
-}, keyFrame)
-
-local submitBtn = new("TextButton", {
-	Size = UDim2.new(1, -24, 0, 32),
-	Position = UDim2.fromOffset(12, 112),
-	BackgroundColor3 = PANEL,
-	TextColor3 = CYAN,
-	Font = FONT,
-	TextSize = 14,
-	Text = "VERIFY KEY",
-	ZIndex = 11,
-}, keyFrame)
-corner(submitBtn, 4)
-stroke(submitBtn, CYAN, 1)
-
-submitBtn.MouseButton1Click:Connect(function()
-	local ok, msg = checkKey(keyBox.Text)
-	statusLbl.Text = msg
-	if ok then
-		keyUnlocked = true
-		keyFrame.Visible = false
-		setMenuVisible(true)
-	end
-end)
 
 local titleBar = new("Frame", {
 	Size = UDim2.new(1, 0, 0, 36),
@@ -2425,7 +2368,6 @@ end)
 ---------------------------------------------------------------------
 -- CONFIG / SETTINGS SEKMESİ
 ---------------------------------------------------------------------
-local CONFIG_FOLDER = "144KmhPeekConfigs"
 local memoryConfigs = {}
 local rebuildConfigList = nil
 
@@ -2437,8 +2379,12 @@ local function hasFileIO()
 		and typeof(isfolder) == "function"
 end
 
-if hasFileIO() and not isfolder(CONFIG_FOLDER) then
-	pcall(makefolder, CONFIG_FOLDER)
+if hasFileIO() then
+	pcall(function()
+		if not isfolder(CONFIG_FOLDER) then
+			makefolder(CONFIG_FOLDER)
+		end
+	end)
 end
 
 local function normalizeConfigName(raw)
@@ -2683,14 +2629,15 @@ local function loadConfigProfile(rawName)
 
 	if not data and hasFileIO() then
 		local path = CONFIG_FOLDER .. "/" .. key .. ".json"
-		if isfile(path) then
-			local ok, decoded = pcall(function()
+		local ok, decoded = pcall(function()
+			if isfile(path) then
 				return HttpService:JSONDecode(readfile(path))
-			end)
-			if ok and type(decoded) == "table" then
-				data = decoded
-				memoryConfigs[key] = decoded
 			end
+			return nil
+		end)
+		if ok and type(decoded) == "table" then
+			data = decoded
+			memoryConfigs[key] = decoded
 		end
 	end
 
@@ -2706,8 +2653,12 @@ local function deleteConfigProfile(rawName)
 	memoryConfigs[key] = nil
 	if hasFileIO() then
 		local path = CONFIG_FOLDER .. "/" .. key .. ".json"
-		if isfile(path) and typeof(delfile) == "function" then
-			pcall(delfile, path)
+		if typeof(delfile) == "function" then
+			pcall(function()
+				if isfile(path) then
+					delfile(path)
+				end
+			end)
 		end
 	end
 	return key
@@ -2905,10 +2856,6 @@ createFooterButton("BACK", 60, 2, function()
 end)
 
 local function toggleMenu()
-	if not keyUnlocked then
-		keyFrame.Visible = not keyFrame.Visible
-		return
-	end
 	setMenuVisible(not main.Visible)
 end
 

@@ -60,7 +60,7 @@ local DEFAULTS = {
 	spinSpeed = 25,
 }
 local LIMITS = {
-	speed = { 0, 200 },
+	speed = { 0, 300 },
 	jump = { 0, 300 },
 	fly = { 10, 300 },
 	cframeSpeed = { 5, 250 },
@@ -77,7 +77,7 @@ local LIMITS = {
 	aimFov = { 30, 500 },
 	aimSmooth = { 1, 20 },
 	hitboxSize = { 2, 30 },
-	spinSpeed = { 5, 100 },
+	spinSpeed = { 5, 1000 },
 }
 
 local values = {}

@@ -40,9 +40,9 @@ local guiParent = getGuiParent()
 
 -- Ayarlar
 local DEFAULTS = {
-	speed = 16,
+	speed = 17,
 	jump = 50,
-	fly = 60,
+	fly = 50,
 	cframeSpeed = 35,
 	freeCamSpeed = 50,
 	gravity = math.floor(workspace.Gravity + 0.5),
@@ -68,9 +68,9 @@ local LIMITS = {
 	gravity = { 0, 400 },
 	fov = { 30, 120 },
 	camSmooth = { 1, 30 },
-	size = { 50, 300 },
+	size = { 20, 600 },
 	time = { 0, 24 },
-	espRange = { 50, 2000 },
+	espRange = { 50, 3000 },
 	espLine = { 1, 8 },
 	espName = { 8, 24 },
 	espBone = { 1, 6 },
@@ -1417,7 +1417,7 @@ new("TextLabel", {
 	Font = FONT,
 	TextSize = 18,
 	TextXAlignment = Enum.TextXAlignment.Left,
-	Text = "144KmhPeek v1.1",
+	Text = "144KmhPeek v1.2beta",
 }, dragArea)
 
 local minBtn = new("TextButton", {

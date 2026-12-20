@@ -1878,7 +1878,9 @@ local function createButton(page, text, callback)
 	}, row)
 	corner(btn, 4)
 	stroke(btn, CYAN, 1)
-	btn.MouseButton1Click:Connect(callback)
+	btn.MouseButton1Click:Connect(function()
+		callback(btn)
+	end)
 	return btn
 end
 
@@ -2410,6 +2412,622 @@ colorBtn = createButton(espPage, "COLOR: " .. string.upper(ESP_COLORS[1][1]), fu
 end)
 
 ---------------------------------------------------------------------
+-- VEHICLE MODÜLÜ
+---------------------------------------------------------------------
+local vehicleState = {
+	chams = {
+		enabled = false,
+		key = nil,
+		myCar = true,
+		otherCars = false,
+		style = "ForceField", -- "ForceField" | "Highlight"
+		transparency = 0,
+		myColorIndex = 1,
+		myColor = Color3.fromRGB(130, 140, 255),
+		otherColorIndex = 2,
+		otherColor = Color3.fromRGB(255, 95, 85),
+		maxDist = 300,
+	},
+	reverse = {
+		enabled = false,
+		key = nil,
+		speed = 100,
+	},
+	omni = {
+		enabled = false,
+		key = nil,
+		speed = 90,
+		noseFollowsCamera = false,
+		jumpEnabled = true,
+		jumpPower = 60,
+	},
+	noclip = {
+		enabled = false,
+		key = nil,
+	},
+	handling = {
+		customEnabled = false,
+		key = nil,
+		value = 10.0,
+		slipEnabled = false,
+		slipKey = nil,
+		slip = 0.0,
+	},
+	fastCar = {
+		enabled = false,
+		key = nil,
+		multiplier = 1.5,
+	},
+	fly = {
+		enabled = false,
+		key = nil,
+		speed = 120,
+	},
+	boost = {
+		enabled = false,
+		key = Enum.KeyCode.LeftShift,
+		mode = "Hold", -- "Hold" | "Toggle"
+		speedMult = 3.0,
+		topSpeedMult = 3.0,
+		instantLaunch = true,
+		launchSpeed = 200,
+		launchBuildUp = 0.0,
+		active = false,
+		holdTime = 0,
+	},
+}
+
+local VEH_PALETTE = {
+	{ "INDIGO", Color3.fromRGB(130, 140, 255) },
+	{ "CORAL", Color3.fromRGB(255, 95, 85) },
+	{ "CYAN", Color3.fromRGB(0, 220, 255) },
+	{ "GREEN", Color3.fromRGB(60, 255, 110) },
+	{ "YELLOW", Color3.fromRGB(255, 225, 60) },
+	{ "MAGENTA", Color3.fromRGB(255, 70, 220) },
+	{ "WHITE", Color3.new(1, 1, 1) },
+}
+
+local vehKeyButtons = {}
+local listeningKeyAction = nil
+
+local function keyName(kc)
+	return kc and kc.Name or "None"
+end
+
+local function getVehicleModelFromSeat(seat)
+	if not seat then return nil end
+	local cur = seat.Parent
+	while cur and cur ~= workspace do
+		if cur:IsA("Model") and cur.PrimaryPart then
+			return cur
+		end
+		if cur:IsA("Model") then
+			for _, d in ipairs(cur:GetDescendants()) do
+				if d:IsA("VehicleSeat") or d:IsA("Seat") then
+					return cur
+				end
+			end
+		end
+		cur = cur.Parent
+	end
+	return seat.Parent
+end
+
+local function getActiveVehicle()
+	local hum = getHumanoid()
+	if not hum then return nil, nil end
+	local seat = hum.SeatPart
+	if not seat or not (seat:IsA("VehicleSeat") or seat:IsA("Seat")) then
+		return nil, nil
+	end
+	return getVehicleModelFromSeat(seat), seat
+end
+
+local function getVehicleParts(model)
+	local parts = {}
+	if not model then return parts end
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BasePart") then
+			table.insert(parts, d)
+		end
+	end
+	return parts
+end
+
+local chamsSavedParts = {}
+local chamsHighlights = {}
+
+local function restoreVehicleChams()
+	for part, orig in pairs(chamsSavedParts) do
+		if part and part.Parent then
+			part.Material = orig.Material
+			part.Color = orig.Color
+			part.Transparency = orig.Transparency
+		end
+	end
+	table.clear(chamsSavedParts)
+
+	for model, hl in pairs(chamsHighlights) do
+		if hl and hl.Parent then
+			hl:Destroy()
+		end
+		chamsHighlights[model] = nil
+	end
+end
+
+local function applyChamsToModel(model, color)
+	if not model then return end
+	local cfg = vehicleState.chams
+	if cfg.style == "Highlight" then
+		local hl = chamsHighlights[model]
+		if not hl or not hl.Parent then
+			hl = Instance.new("Highlight")
+			hl.Name = "VehicleChamsHL"
+			hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+			hl.Parent = model
+			chamsHighlights[model] = hl
+		end
+		hl.FillColor = color
+		hl.OutlineColor = color
+		hl.FillTransparency = math.clamp(cfg.transparency, 0, 0.95)
+		hl.OutlineTransparency = 0
+	else
+		for _, part in ipairs(getVehicleParts(model)) do
+			if not chamsSavedParts[part] then
+				chamsSavedParts[part] = {
+					Material = part.Material,
+					Color = part.Color,
+					Transparency = part.Transparency,
+				}
+			end
+			part.Material = Enum.Material.ForceField
+			part.Color = color
+			part.Transparency = math.clamp(cfg.transparency, 0, 0.95)
+		end
+	end
+end
+
+local function findClosestOtherVehicles(myModel, originPos, maxDist, limit)
+	local candidates = {}
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d:IsA("VehicleSeat") and d.Occupant then
+			local model = getVehicleModelFromSeat(d)
+			if model and model ~= myModel and model.PrimaryPart then
+				local dist = (model.PrimaryPart.Position - originPos).Magnitude
+				if dist <= maxDist then
+					table.insert(candidates, { model = model, dist = dist })
+				end
+			end
+		end
+	end
+	table.sort(candidates, function(a, b) return a.dist < b.dist end)
+	local out = {}
+	for i = 1, math.min(limit, #candidates) do
+		table.insert(out, candidates[i].model)
+	end
+	return out
+end
+
+local function updateVehicleChams(myModel, myRoot)
+	local cfg = vehicleState.chams
+	if not cfg.enabled then
+		if next(chamsSavedParts) or next(chamsHighlights) then
+			restoreVehicleChams()
+		end
+		return
+	end
+
+	local activeModels = {}
+	if cfg.myCar and myModel then
+		applyChamsToModel(myModel, cfg.myColor)
+		activeModels[myModel] = true
+	end
+
+	if cfg.otherCars and myRoot then
+		local others = findClosestOtherVehicles(myModel, myRoot.Position, cfg.maxDist, 8)
+		for _, m in ipairs(others) do
+			applyChamsToModel(m, cfg.otherColor)
+			activeModels[m] = true
+		end
+	end
+
+	for model, hl in pairs(chamsHighlights) do
+		if not activeModels[model] then
+			if hl and hl.Parent then hl:Destroy() end
+			chamsHighlights[model] = nil
+		end
+	end
+end
+
+local handlingSaved = {}
+
+local function restoreVehicleHandling()
+	for seat, orig in pairs(handlingSaved) do
+		if seat and seat.Parent then
+			pcall(function()
+				if orig.MaxSpeed then seat.MaxSpeed = orig.MaxSpeed end
+				if orig.Torque then seat.Torque = orig.Torque end
+				if orig.TurnSpeed then seat.TurnSpeed = orig.TurnSpeed end
+			end)
+		end
+	end
+	table.clear(handlingSaved)
+end
+
+local function applyVehicleHandling(model, seat)
+	if not seat or not seat:IsA("VehicleSeat") then return end
+	local h = vehicleState.handling
+	if not handlingSaved[seat] then
+		handlingSaved[seat] = {
+			MaxSpeed = seat.MaxSpeed,
+			Torque = seat.Torque,
+			TurnSpeed = seat.TurnSpeed,
+		}
+	end
+
+	if h.customEnabled then
+		seat.TurnSpeed = math.clamp(h.value * 0.35, 0.2, 8)
+		seat.Torque = math.clamp(h.value * 1.8, 2, 40)
+	end
+
+	if h.slipEnabled and model then
+		local friction = math.clamp(1.0 - (h.slip / 10) * 0.85, 0.12, 1.0)
+		for _, part in ipairs(getVehicleParts(model)) do
+			if part.Name:lower():find("wheel") or part.Name:lower():find("tire") then
+				part.CustomPhysicalProperties = PhysicalProperties.new(friction, 0.3, 0.5, 1, 1)
+			end
+		end
+	end
+end
+
+local vehNoclipSaved = {}
+
+local function restoreVehicleNoclip()
+	for part, canCollide in pairs(vehNoclipSaved) do
+		if part and part.Parent then
+			part.CanCollide = canCollide
+		end
+	end
+	table.clear(vehNoclipSaved)
+end
+
+local function applyVehicleNoclip(model)
+	if not vehicleState.noclip.enabled or not model then
+		if next(vehNoclipSaved) then restoreVehicleNoclip() end
+		return
+	end
+	for _, part in ipairs(getVehicleParts(model)) do
+		local isWheel = part.Name:lower():find("wheel") or part.Name:lower():find("tire")
+		if not isWheel then
+			if vehNoclipSaved[part] == nil then
+				vehNoclipSaved[part] = part.CanCollide
+			end
+			part.CanCollide = false
+		end
+	end
+end
+
+local vehFlyBV, vehFlyBG
+
+local function stopVehicleFlyMovers()
+	if vehFlyBV then vehFlyBV:Destroy(); vehFlyBV = nil end
+	if vehFlyBG then vehFlyBG:Destroy(); vehFlyBG = nil end
+end
+
+local function ensureVehicleFlyMovers(root)
+	if not vehFlyBV or vehFlyBV.Parent ~= root then
+		stopVehicleFlyMovers()
+		vehFlyBV = Instance.new("BodyVelocity")
+		vehFlyBV.Name = "VehFlyBV"
+		vehFlyBV.MaxForce = Vector3.new(1e7, 1e7, 1e7)
+		vehFlyBV.Velocity = Vector3.zero
+		vehFlyBV.Parent = root
+
+		vehFlyBG = Instance.new("BodyGyro")
+		vehFlyBG.Name = "VehFlyBG"
+		vehFlyBG.MaxTorque = Vector3.new(1e7, 1e7, 1e7)
+		vehFlyBG.P = 1e4
+		vehFlyBG.CFrame = root.CFrame
+		vehFlyBG.Parent = root
+	end
+end
+
+local function toggleVehicleFeature(name)
+	local s = vehicleState[name]
+	if not s then return end
+	s.enabled = not s.enabled
+	local sync = toggleSetters["veh." .. name]
+	if sync then sync(s.enabled, true) end
+	if name == "chams" and not s.enabled then restoreVehicleChams() end
+	if name == "noclip" and not s.enabled then restoreVehicleNoclip() end
+	if name == "fly" and not s.enabled then stopVehicleFlyMovers() end
+end
+
+UserInputService.InputBegan:Connect(function(input, processed)
+	if processed then return end
+	if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+	local kc = input.KeyCode
+
+	if listeningKeyAction then
+		local action = listeningKeyAction
+		listeningKeyAction = nil
+		local chosen = (kc == Enum.KeyCode.Escape or kc == Enum.KeyCode.Backspace) and nil or kc
+
+		if action == "chams" then vehicleState.chams.key = chosen
+		elseif action == "reverse" then vehicleState.reverse.key = chosen
+		elseif action == "omni" then vehicleState.omni.key = chosen
+		elseif action == "noclip" then vehicleState.noclip.key = chosen
+		elseif action == "handling" then vehicleState.handling.key = chosen
+		elseif action == "slip" then vehicleState.handling.slipKey = chosen
+		elseif action == "fastCar" then vehicleState.fastCar.key = chosen
+		elseif action == "fly" then vehicleState.fly.key = chosen
+		elseif action == "boost" then vehicleState.boost.key = chosen
+		end
+
+		if vehKeyButtons[action] then
+			vehKeyButtons[action].Text = keyName(chosen)
+		end
+		return
+	end
+
+	if vehicleState.boost.enabled and vehicleState.boost.key == kc then
+		if vehicleState.boost.mode == "Toggle" then
+			vehicleState.boost.active = not vehicleState.boost.active
+		else
+			vehicleState.boost.active = true
+		end
+	end
+
+	if vehicleState.chams.key == kc then toggleVehicleFeature("chams") end
+	if vehicleState.reverse.key == kc then toggleVehicleFeature("reverse") end
+	if vehicleState.omni.key == kc then toggleVehicleFeature("omni") end
+	if vehicleState.noclip.key == kc then toggleVehicleFeature("noclip") end
+	if vehicleState.fastCar.key == kc then toggleVehicleFeature("fastCar") end
+	if vehicleState.fly.key == kc then toggleVehicleFeature("fly") end
+	if vehicleState.handling.key == kc then
+		vehicleState.handling.customEnabled = not vehicleState.handling.customEnabled
+		if not vehicleState.handling.customEnabled then restoreVehicleHandling() end
+		if toggleSetters["veh.handling"] then toggleSetters["veh.handling"](vehicleState.handling.customEnabled, true) end
+	end
+	if vehicleState.handling.slipKey == kc then
+		vehicleState.handling.slipEnabled = not vehicleState.handling.slipEnabled
+		if toggleSetters["veh.slip"] then toggleSetters["veh.slip"](vehicleState.handling.slipEnabled, true) end
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Keyboard then
+		if vehicleState.boost.mode == "Hold" and input.KeyCode == vehicleState.boost.key then
+			vehicleState.boost.active = false
+			vehicleState.boost.holdTime = 0
+		end
+	end
+end)
+
+RunService.Heartbeat:Connect(function(dt)
+	local model, seat = getActiveVehicle()
+	local char = player and player.Character
+	local root = (model and model.PrimaryPart) or (seat and seat:IsA("BasePart") and seat) or (char and char:FindFirstChild("HumanoidRootPart"))
+
+	updateVehicleChams(model, root)
+
+	if not (model and seat and root) then
+		stopVehicleFlyMovers()
+		return
+	end
+
+	applyVehicleHandling(model, seat)
+	applyVehicleNoclip(model)
+
+	local cam = workspace.CurrentCamera
+	local throttle = seat:IsA("VehicleSeat") and seat.ThrottleFloat or 0
+	local steer = seat:IsA("VehicleSeat") and seat.SteerFloat or 0
+
+	if vehicleState.fly.enabled then
+		ensureVehicleFlyMovers(root)
+		local look = cam and cam.CFrame.LookVector or root.CFrame.LookVector
+		local right = cam and cam.CFrame.RightVector or root.CFrame.RightVector
+		local dir = (look * throttle) + (right * steer)
+		if not UserInputService:GetFocusedTextBox() then
+			if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.yAxis end
+			if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.yAxis end
+		end
+		if dir.Magnitude > 1 then dir = dir.Unit end
+		vehFlyBV.Velocity = dir * vehicleState.fly.speed
+		local flatLook = Vector3.new(look.X, 0, look.Z)
+		if flatLook.Magnitude > 0.01 then
+			vehFlyBG.MaxTorque = Vector3.new(1e7, 1e7, 1e7)
+			vehFlyBG.CFrame = CFrame.lookAt(root.Position, root.Position + flatLook.Unit)
+		end
+		return
+	end
+
+	if vehicleState.omni.enabled then
+		ensureVehicleFlyMovers(root)
+		local camCF = cam and cam.CFrame or root.CFrame
+		local forward = Vector3.new(camCF.LookVector.X, 0, camCF.LookVector.Z)
+		local right = Vector3.new(camCF.RightVector.X, 0, camCF.RightVector.Z)
+		if forward.Magnitude > 0.01 then forward = forward.Unit end
+		if right.Magnitude > 0.01 then right = right.Unit end
+
+		local move = (forward * throttle) + (right * steer)
+		if move.Magnitude > 1 then move = move.Unit end
+		local vy = root.AssemblyLinearVelocity.Y
+		if vehicleState.omni.jumpEnabled and not UserInputService:GetFocusedTextBox() and UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+			vy = math.max(vy, vehicleState.omni.jumpPower)
+		end
+		vehFlyBV.Velocity = Vector3.new(move.X * vehicleState.omni.speed, vy, move.Z * vehicleState.omni.speed)
+		if vehicleState.omni.noseFollowsCamera and forward.Magnitude > 0.01 then
+			vehFlyBG.MaxTorque = Vector3.new(1e7, 1e7, 1e7)
+			vehFlyBG.CFrame = CFrame.lookAt(root.Position, root.Position + forward)
+		else
+			vehFlyBG.MaxTorque = Vector3.zero
+		end
+		return
+	end
+
+	stopVehicleFlyMovers()
+
+	if vehicleState.reverse.enabled and throttle < -0.05 then
+		local revDir = -root.CFrame.LookVector
+		root.AssemblyLinearVelocity = Vector3.new(
+			revDir.X * vehicleState.reverse.speed,
+			root.AssemblyLinearVelocity.Y,
+			revDir.Z * vehicleState.reverse.speed
+		)
+	end
+
+	if vehicleState.fastCar.enabled and math.abs(throttle) > 0.05 then
+		local v = root.AssemblyLinearVelocity
+		local mult = 1 + (vehicleState.fastCar.multiplier - 1) * math.clamp(dt * 4, 0, 0.35)
+		root.AssemblyLinearVelocity = Vector3.new(v.X * mult, v.Y, v.Z * mult)
+	end
+
+	if vehicleState.boost.enabled and vehicleState.boost.active then
+		vehicleState.boost.holdTime += dt
+		local fwd = root.CFrame.LookVector
+		local targetSpeed = vehicleState.boost.launchSpeed * (vehicleState.boost.topSpeedMult / 3.0)
+		if vehicleState.boost.instantLaunch and vehicleState.boost.holdTime <= 0.12 then
+			root.AssemblyLinearVelocity = Vector3.new(fwd.X * vehicleState.boost.launchSpeed, root.AssemblyLinearVelocity.Y, fwd.Z * vehicleState.boost.launchSpeed)
+		else
+			local alpha = vehicleState.boost.launchBuildUp > 0 and math.clamp(dt / vehicleState.boost.launchBuildUp, 0, 1) or 1
+			local cur = root.AssemblyLinearVelocity
+			local goal = fwd * targetSpeed
+			local blend = alpha * (vehicleState.boost.speedMult / 3.0)
+			root.AssemblyLinearVelocity = Vector3.new(
+				cur.X + (goal.X - cur.X) * blend,
+				cur.Y,
+				cur.Z + (goal.Z - cur.Z) * blend
+			)
+		end
+	end
+end)
+
+local vehiclePage = createTab("Vehicle")
+createHeader(vehiclePage, "Vehicle")
+
+local function createKeybindRow(page, labelText, actionKey, initialCode)
+	local row = new("Frame", { Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, LayoutOrder = nextOrder(page) }, page)
+	new("TextLabel", { Size = UDim2.new(0.55, 0, 1, 0), BackgroundTransparency = 1, TextColor3 = TEXT, Font = FONT, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, Text = labelText }, row)
+	local btn = new("TextButton", { Size = UDim2.fromOffset(110, 26), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = PANEL, TextColor3 = CYAN, Font = FONT, TextSize = 13, Text = keyName(initialCode) }, row)
+	corner(btn, 4); stroke(btn, CYAN, 1)
+	vehKeyButtons[actionKey] = btn
+	btn.MouseButton1Click:Connect(function()
+		listeningKeyAction = actionKey
+		btn.Text = "Press key..."
+	end)
+end
+
+local function createCustomSliderRow(page, labelText, minV, maxV, stepDec, initialVal, onChanged)
+	local row = new("Frame", { Size = UDim2.new(1, 0, 0, 48), BackgroundTransparency = 1, LayoutOrder = nextOrder(page) }, page)
+	local valLbl = new("TextLabel", { Size = UDim2.fromOffset(72, 20), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1, TextColor3 = CYAN, Font = FONT, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Right, Text = string.format(stepDec and "%.2f" or "%.0f", initialVal) }, row)
+	new("TextLabel", { Size = UDim2.new(1, -80, 0, 20), BackgroundTransparency = 1, TextColor3 = TEXT, Font = FONT, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, Text = labelText }, row)
+	local hit = new("Frame", { Size = UDim2.new(1, 0, 0, 24), Position = UDim2.fromOffset(0, 24), BackgroundTransparency = 1, Active = true }, row)
+	local bar = new("Frame", { Size = UDim2.new(1, 0, 0, 7), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = OFF, BorderSizePixel = 0 }, hit)
+	corner(bar, 4)
+	local rel0 = math.clamp((initialVal - minV) / (maxV - minV), 0, 1)
+	local fill = new("Frame", { Size = UDim2.fromScale(rel0, 1), BackgroundColor3 = CYAN, BorderSizePixel = 0 }, bar)
+	corner(fill, 4)
+	local knob = new("Frame", { Size = UDim2.fromOffset(14, 14), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(rel0, 0.5), BackgroundColor3 = Color3.new(1, 1, 1) }, bar)
+	corner(knob, 7)
+
+	local draggingSlider = false
+	local function setFromX(x)
+		local rel = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
+		local v = minV + (maxV - minV) * rel
+		if not stepDec then v = math.floor(v + 0.5) else v = math.floor(v * 100 + 0.5) / 100 end
+		fill.Size = UDim2.fromScale((v - minV) / (maxV - minV), 1)
+		knob.Position = UDim2.fromScale((v - minV) / (maxV - minV), 0.5)
+		valLbl.Text = stepDec and string.format("%.2f", v) or tostring(v)
+		onChanged(v)
+	end
+	hit.InputBegan:Connect(function(inp) if isPress(inp) then draggingSlider = true; setFromX(inp.Position.X) end end)
+	UserInputService.InputChanged:Connect(function(inp) if draggingSlider and isMove(inp) then setFromX(inp.Position.X) end end)
+	UserInputService.InputEnded:Connect(function(inp) if isPress(inp) then draggingSlider = false end end)
+end
+
+-- CAR CHAMS
+createHeader(vehiclePage, "CAR CHAMS")
+createToggle(vehiclePage, "Car Chams", function(on) vehicleState.chams.enabled = on; if not on then restoreVehicleChams() end end, false, "veh.chams")
+createKeybindRow(vehiclePage, "Toggle Key", "chams", vehicleState.chams.key)
+createToggle(vehiclePage, "My Car", function(on) vehicleState.chams.myCar = on; if not on then restoreVehicleChams() end end, true, "veh.myCar")
+createToggle(vehiclePage, "Other Cars", function(on) vehicleState.chams.otherCars = on; if not on then restoreVehicleChams() end end, false, "veh.otherCars")
+createButton(vehiclePage, "STYLE: FORCE FIELD", function(btn)
+	vehicleState.chams.style = vehicleState.chams.style == "ForceField" and "Highlight" or "ForceField"
+	btn.Text = "STYLE: " .. (vehicleState.chams.style == "ForceField" and "FORCE FIELD" or "HIGHLIGHT")
+	restoreVehicleChams()
+end)
+createCustomSliderRow(vehiclePage, "Transparency", 0, 0.95, true, 0, function(v) vehicleState.chams.transparency = v end)
+createButton(vehiclePage, "MY CAR COLOR: INDIGO", function(btn)
+	vehicleState.chams.myColorIndex = vehicleState.chams.myColorIndex % #VEH_PALETTE + 1
+	local entry = VEH_PALETTE[vehicleState.chams.myColorIndex]
+	vehicleState.chams.myColor = entry[2]
+	btn.Text = "MY CAR COLOR: " .. entry[1]
+end)
+createButton(vehiclePage, "OTHER CARS COLOR: CORAL", function(btn)
+	vehicleState.chams.otherColorIndex = vehicleState.chams.otherColorIndex % #VEH_PALETTE + 1
+	local entry = VEH_PALETTE[vehicleState.chams.otherColorIndex]
+	vehicleState.chams.otherColor = entry[2]
+	btn.Text = "OTHER CARS COLOR: " .. entry[1]
+end)
+createCustomSliderRow(vehiclePage, "Other Cars Distance (m)", 50, 1000, false, 300, function(v) vehicleState.chams.maxDist = v end)
+
+-- FAST REVERSE
+createHeader(vehiclePage, "FAST REVERSE")
+createToggle(vehiclePage, "Fast Reverse", function(on) vehicleState.reverse.enabled = on end, false, "veh.reverse")
+createKeybindRow(vehiclePage, "Toggle Key", "reverse", vehicleState.reverse.key)
+createCustomSliderRow(vehiclePage, "Reverse Speed", 10, 300, false, 100, function(v) vehicleState.reverse.speed = v end)
+
+-- CAR OMNI MOVEMENT
+createHeader(vehiclePage, "CAR OMNI MOVEMENT")
+createToggle(vehiclePage, "Car Omni Movement", function(on) vehicleState.omni.enabled = on; if not on then stopVehicleFlyMovers() end end, false, "veh.omni")
+createKeybindRow(vehiclePage, "Toggle Key", "omni", vehicleState.omni.key)
+createCustomSliderRow(vehiclePage, "Omni Speed", 10, 300, false, 90, function(v) vehicleState.omni.speed = v end)
+createToggle(vehiclePage, "Nose Follows Camera", function(on) vehicleState.omni.noseFollowsCamera = on end, false, "veh.omniNose")
+createToggle(vehiclePage, "Car Jump (Space)", function(on) vehicleState.omni.jumpEnabled = on end, true, "veh.omniJump")
+createCustomSliderRow(vehiclePage, "Jump Power", 10, 250, false, 60, function(v) vehicleState.omni.jumpPower = v end)
+
+-- CAR NOCLIP
+createHeader(vehiclePage, "CAR NOCLIP")
+createToggle(vehiclePage, "Car Noclip", function(on) vehicleState.noclip.enabled = on; if not on then restoreVehicleNoclip() end end, false, "veh.noclip")
+createKeybindRow(vehiclePage, "Toggle Key", "noclip", vehicleState.noclip.key)
+
+-- HANDLING
+createHeader(vehiclePage, "HANDLING")
+createToggle(vehiclePage, "Custom Handling", function(on) vehicleState.handling.customEnabled = on; if not on then restoreVehicleHandling() end end, false, "veh.handling")
+createKeybindRow(vehiclePage, "Handling Key", "handling", vehicleState.handling.key)
+createCustomSliderRow(vehiclePage, "Handling", 1, 20, true, 10.0, function(v) vehicleState.handling.value = v end)
+createToggle(vehiclePage, "Custom Slip", function(on) vehicleState.handling.slipEnabled = on end, false, "veh.slip")
+createKeybindRow(vehiclePage, "Slip Key", "slip", vehicleState.handling.slipKey)
+createCustomSliderRow(vehiclePage, "Slip (0=Grip, 10=Drift)", 0, 10, true, 0.0, function(v) vehicleState.handling.slip = v end)
+
+-- FAST CAR
+createHeader(vehiclePage, "FAST CAR")
+createToggle(vehiclePage, "Fast Car", function(on) vehicleState.fastCar.enabled = on end, false, "veh.fastCar")
+createKeybindRow(vehiclePage, "Toggle Key", "fastCar", vehicleState.fastCar.key)
+createCustomSliderRow(vehiclePage, "Speed Multiplier", 1.0, 5.0, true, 1.5, function(v) vehicleState.fastCar.multiplier = v end)
+
+-- CAR FLY
+createHeader(vehiclePage, "CAR FLY")
+createToggle(vehiclePage, "Car Fly", function(on) vehicleState.fly.enabled = on; if not on then stopVehicleFlyMovers() end end, false, "veh.fly")
+createKeybindRow(vehiclePage, "Toggle Key", "fly", vehicleState.fly.key)
+createCustomSliderRow(vehiclePage, "Fly Speed", 20, 400, false, 120, function(v) vehicleState.fly.speed = v end)
+
+-- CAR BOOST
+createHeader(vehiclePage, "CAR BOOST")
+createToggle(vehiclePage, "Car Boost", function(on) vehicleState.boost.enabled = on; if not on then vehicleState.boost.active = false end end, false, "veh.boost")
+createKeybindRow(vehiclePage, "Boost Key", "boost", vehicleState.boost.key)
+createButton(vehiclePage, "KEY MODE: HOLD", function(btn)
+	vehicleState.boost.mode = vehicleState.boost.mode == "Hold" and "Toggle" or "Hold"
+	btn.Text = "KEY MODE: " .. string.upper(vehicleState.boost.mode)
+end)
+createCustomSliderRow(vehiclePage, "Speed Multiplier", 1.0, 8.0, true, 3.0, function(v) vehicleState.boost.speedMult = v end)
+createCustomSliderRow(vehiclePage, "Top Speed Multiplier", 1.0, 8.0, true, 3.0, function(v) vehicleState.boost.topSpeedMult = v end)
+createToggle(vehiclePage, "Instant Launch", function(on) vehicleState.boost.instantLaunch = on end, true, "veh.instantLaunch")
+createCustomSliderRow(vehiclePage, "Launch Speed", 50, 500, false, 200, function(v) vehicleState.boost.launchSpeed = v end)
+createCustomSliderRow(vehiclePage, "Launch Build-up (s)", 0, 5, true, 0.0, function(v) vehicleState.boost.launchBuildUp = v end)
+
+---------------------------------------------------------------------
 -- CONFIG / SETTINGS SEKMESİ
 ---------------------------------------------------------------------
 local memoryConfigs = {}
@@ -2905,6 +3523,26 @@ createFooterButton("RESET DEFAULTS", 120, 1, function()
 	noCamShake = false
 	if toggleSetters.camLockFov then toggleSetters.camLockFov(false, true) end
 	if toggleSetters.noCamShake then toggleSetters.noCamShake(false, true) end
+
+	-- Vehicle sıfırlama
+	vehicleState.chams.enabled = false
+	vehicleState.reverse.enabled = false
+	vehicleState.omni.enabled = false
+	vehicleState.noclip.enabled = false
+	vehicleState.handling.customEnabled = false
+	vehicleState.handling.slipEnabled = false
+	vehicleState.fastCar.enabled = false
+	vehicleState.fly.enabled = false
+	vehicleState.boost.enabled = false
+	vehicleState.boost.active = false
+	restoreVehicleChams()
+	restoreVehicleNoclip()
+	restoreVehicleHandling()
+	stopVehicleFlyMovers()
+	for _, id in ipairs({ "veh.chams", "veh.reverse", "veh.omni", "veh.noclip", "veh.handling", "veh.slip", "veh.fastCar", "veh.fly", "veh.boost" }) do
+		if toggleSetters[id] then toggleSetters[id](false, true) end
+	end
+
 	for _, fn in ipairs(resetFns) do
 		fn()
 	end

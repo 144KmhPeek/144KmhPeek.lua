@@ -2969,3 +2969,196 @@ end)
 updateSize(true)
 main.Visible = true
 mainScale.Scale = 1
+-- =====================================================================
+-- ARABA HIZI (Vehicle Boost)
+-- Bu bloğun TAMAMINI scriptinin EN ALTINA yapıştır (son satır
+-- "mainScale.Scale = 1" olan yerin hemen altına). Başka hiçbir yere
+-- dokunmana gerek yok, tek script olarak çalışmaya devam eder.
+-- Movement sekmesinin en altına "Car Max Speed" ve "Vehicle Boost" gelir.
+-- =====================================================================
+do
+	DEFAULTS.carSpeed = 100
+	LIMITS.carSpeed = { 20, 400 }
+	values.carSpeed = 100
+
+	local car = {
+		boost = false,
+		accel = 90, -- saniyede kaç stud/sn hızlansın (büyüdükçe daha sert çeker)
+		original = setmetatable({}, { __mode = "k" }),
+	}
+
+	function car.restore()
+		for seat, originalMax in pairs(car.original) do
+			if seat.Parent then
+				seat.MaxSpeed = originalMax
+			end
+			car.original[seat] = nil
+		end
+	end
+
+	RunService.Heartbeat:Connect(function(dt)
+		if not car.boost then return end
+
+		local hum = getHumanoid()
+		local seat = hum and hum.SeatPart
+		if not seat then return end
+
+		local root = seat.AssemblyRootPart or seat
+
+		local look = seat.CFrame.LookVector
+		local flatLook = Vector3.new(look.X, 0, look.Z)
+		if flatLook.Magnitude < 0.01 then return end
+		flatLook = flatLook.Unit
+
+		-- Gaz bilgisi: VehicleSeat'te hazır, diğer koltuklarda hareket yönünden hesaplanır
+		local throttle = 0
+		if seat:IsA("VehicleSeat") then
+			if car.original[seat] == nil then
+				car.original[seat] = seat.MaxSpeed
+			end
+			if seat.MaxSpeed < values.carSpeed then
+				seat.MaxSpeed = values.carSpeed
+			end
+			throttle = seat.Throttle
+		else
+			local move = hum.MoveDirection
+			if move.Magnitude > 0.1 then
+				local d = move:Dot(flatLook)
+				if math.abs(d) > 0.3 then
+					throttle = d > 0 and 1 or -1
+				end
+			end
+		end
+
+		if throttle == 0 then return end
+
+		local vel = root.AssemblyLinearVelocity
+		local forward = vel:Dot(flatLook)
+
+		if throttle > 0 and forward < values.carSpeed then
+			root.AssemblyLinearVelocity = vel + flatLook * car.accel * dt
+		elseif throttle < 0 and forward > -values.carSpeed * 0.5 then
+			root.AssemblyLinearVelocity = vel - flatLook * car.accel * dt
+		end
+	end)
+
+	createSlider(movement, "carSpeed", "Car Max Speed")
+
+	createToggle(movement, "Vehicle Boost", function(on)
+		car.boost = on
+		if not on then
+			car.restore()
+		end
+	end, false, "carBoost")
+end
+-- =====================================================================
+-- ARAÇ UÇMA (Vehicle Fly)
+-- Bu bloğun TAMAMINI scriptinin EN ALTINA yapıştır (CarSpeed bloğunu
+-- eklediysen onun da altına). Başka hiçbir yere dokunma, tek script kalır.
+-- Movement sekmesinin en altına "Vehicle Fly Speed" ve "Vehicle Fly" gelir.
+-- =====================================================================
+do
+	DEFAULTS.vehicleFly = 120
+	LIMITS.vehicleFly = { 20, 400 }
+	values.vehicleFly = 120
+
+	local vf = { on = false, bv = nil, bg = nil, root = nil }
+
+	function vf.cleanup()
+		if vf.bv then
+			vf.bv:Destroy()
+			vf.bv = nil
+		end
+		if vf.bg then
+			vf.bg:Destroy()
+			vf.bg = nil
+		end
+		vf.root = nil
+	end
+
+	RunService.RenderStepped:Connect(function()
+		if not vf.on then return end
+
+		local hum = getHumanoid()
+		local seat = hum and hum.SeatPart
+		local cam = workspace.CurrentCamera
+		if not (seat and cam) then
+			vf.cleanup()
+			return
+		end
+
+		local root = seat.AssemblyRootPart or seat
+
+		-- Araca yeni binildiyse (veya araç değiştiyse) kuvvetleri yeniden kur
+		if vf.root ~= root then
+			vf.cleanup()
+			vf.root = root
+
+			vf.bv = Instance.new("BodyVelocity")
+			vf.bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+			vf.bv.Velocity = Vector3.zero
+			vf.bv.Parent = root
+
+			vf.bg = Instance.new("BodyGyro")
+			vf.bg.MaxTorque = Vector3.new(1e9, 1e9, 1e9)
+			vf.bg.P = 2e4
+			vf.bg.D = 1e3
+			vf.bg.CFrame = root.CFrame
+			vf.bg.Parent = root
+		end
+
+		-- Joystik / WASD: ileri-geri ve sağ-sol
+		local f, r = 0, 0
+		if seat:IsA("VehicleSeat") then
+			f = seat.ThrottleFloat
+			r = seat.SteerFloat
+		else
+			local look = cam.CFrame.LookVector
+			local right = cam.CFrame.RightVector
+			local flatLook = Vector3.new(look.X, 0, look.Z)
+			local flatRight = Vector3.new(right.X, 0, right.Z)
+			local move = hum.MoveDirection
+			if flatLook.Magnitude > 0.01 then
+				f = move:Dot(flatLook.Unit)
+			end
+			if flatRight.Magnitude > 0.01 then
+				r = move:Dot(flatRight.Unit)
+			end
+		end
+
+		-- Baktığın yöne git: yukarı bakıp ileri itersen yukarı çıkar
+		local look = cam.CFrame.LookVector
+		local right = cam.CFrame.RightVector
+		local dir = look * f + right * r
+
+		if not UserInputService:GetFocusedTextBox() then
+			if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+				dir += Vector3.yAxis
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
+				dir -= Vector3.yAxis
+			end
+		end
+
+		if dir.Magnitude > 1 then
+			dir = dir.Unit
+		end
+
+		vf.bv.Velocity = dir * values.vehicleFly
+
+		-- Aracın burnunu kameranın baktığı yöne çevir
+		local rel = seat.CFrame:ToObjectSpace(root.CFrame)
+		local relRot = rel - rel.Position
+		local camRot = cam.CFrame - cam.CFrame.Position
+		vf.bg.CFrame = camRot * relRot
+	end)
+
+	createSlider(movement, "vehicleFly", "Vehicle Fly Speed")
+
+	createToggle(movement, "Vehicle Fly", function(on)
+		vf.on = on
+		if not on then
+			vf.cleanup()
+		end
+	end, false, "vehicleFly")
+end
